@@ -1,4 +1,0 @@
-feat(indice): semeia n?cleo federal por normas.leg.br
-
-Resolve a lista fechada com identidade literal da fonte, sem depender
-da enumera??o do Senado nem criar captura ou selo.

@@ -13,6 +13,43 @@ ROTULO_MAC = "br.freoa.verifica.manter"
 MARCA_CRON = "# freoa-verifica: fv acervo manter (decisao 0092)"
 
 
+def rodizio(conn, fracao_diaria: float) -> list[str]:
+    """Seleciona e enfileira ceil(N*f) obras por chamada diária, mesmo sem sinal.
+
+    Cursor persistente por ID, independente de sucesso da recoleta. Pendências não
+    são retiradas aqui: uma falha de captura continua devida. Para acervo estável,
+    ceil(1/f) chamadas cobrem todas as obras, a partir de qualquer posição.
+    """
+    import math
+
+    from freoa_verifica.revalidacao import FONTE_PENDENTE
+    from freoa_verifica.sinais import _gravar
+
+    if not math.isfinite(fracao_diaria) or not 0 < fracao_diaria <= 1:
+        raise ValueError("fracao_diaria_invalida")
+    with conn:
+        # A escrita serializa seleções concorrentes antes de ler o cursor.
+        conn.execute("INSERT OR IGNORE INTO sync_state(id,fonte,chave,status,payload_json) "
+                     "VALUES ('rodizio:cursor','rodizio','cursor','ativo','null')")
+        import json
+
+        ultimo = json.loads(conn.execute("SELECT payload_json FROM sync_state "
+                                        "WHERE fonte='rodizio' AND chave='cursor'").fetchone()[0])
+        ids = [r[0] for r in conn.execute("SELECT id FROM work ORDER BY id")]
+        if not ids:
+            return []
+        ordenados = [i for i in ids if ultimo is None or i > ultimo]
+        ordenados += [i for i in ids if ultimo is not None and i <= ultimo]
+        lote = ordenados[:math.ceil(len(ids) * fracao_diaria)]
+        for identificador in lote:
+            # Não sobrescrever o motivo de uma pendência mais específica.
+            if not conn.execute("SELECT 1 FROM sync_state WHERE fonte=? AND chave=?",
+                                (FONTE_PENDENTE, identificador)).fetchone():
+                _gravar(conn, FONTE_PENDENTE, identificador, "pendente", {}, "rodizio")
+        _gravar(conn, "rodizio", "cursor", "ativo", lote[-1])
+    return lote
+
+
 def caminho_fv() -> Path:
     exe = Path(sys.executable)
     if sys.platform == "win32":
@@ -29,7 +66,12 @@ def linha_comando(home: Path | None) -> str:
     return " ".join([f'"{caminho_fv()}"'] + [f'"{a}"' if " " in a else a for a in argumentos(home)])
 
 
-def xml_tarefa(home: Path | None, hora: str, *, intervalo_horas: int = 2) -> str:
+def gerar_xml_tarefa(home: Path | None, hora: str, *, intervalo_horas: int = 2) -> str:
+    """XML da tarefa do Agendador do Windows (função pura, sem efeito no sistema).
+
+    Só com usuário conectado (InteractiveToken, sem senha nem conta fixa) e com recuperação de início perdido
+    (StartWhenAvailable): R2 do desenho 1.4.0.
+    """
     from xml.sax.saxutils import escape
 
     args = " ".join(f'"{a}"' if " " in a else a for a in argumentos(home))
@@ -61,8 +103,25 @@ def xml_tarefa(home: Path | None, hora: str, *, intervalo_horas: int = 2) -> str
 """
 
 
+xml_tarefa = gerar_xml_tarefa  # nome anterior, mantido para os consumidores existentes
+
+
 def comando_schtasks(home: Path | None, hora: str, arquivo_xml: Path) -> list[str]:
     return ["schtasks", "/Create", "/TN", TAREFA_WIN, "/XML", str(arquivo_xml), "/F"]
+
+
+def registrar_tarefa_windows(home: Path, hora: str, intervalo_horas: int, *,
+                             executar: Callable[[list[str]], tuple[int, str, str]] | None = None) -> dict:
+    """Grava o XML e registra a tarefa por `schtasks /Create /XML` (única chamada de schtasks na instalação)."""
+    executar = executar or _rodar
+    arquivo = Path(home) / "agendamento-manter.xml"
+    arquivo.parent.mkdir(parents=True, exist_ok=True)
+    arquivo.write_text(gerar_xml_tarefa(home, hora, intervalo_horas=intervalo_horas), encoding="utf-16")
+    cmd = comando_schtasks(home, hora, arquivo)
+    codigo, saida, erro = executar(cmd)
+    return {"status": "ok" if codigo == 0 else "erro", "plataforma": "windows", "comando": cmd,
+            "acao": linha_comando(home), "codigo": codigo, "saida": saida, "erro": erro, "hora": hora,
+            "executa_ao_voltar": True}
 
 
 def _validar_home(home: Path) -> None:
@@ -340,13 +399,7 @@ def _linger() -> tuple[bool, str]:
 
 def _agendar_instalar(home: Path, hora: str, intervalo_horas: int) -> dict:
     if sys.platform == "win32":
-        arquivo = Path(home) / "agendamento-manter.xml"
-        arquivo.write_text(xml_tarefa(home, hora, intervalo_horas=intervalo_horas), encoding="utf-16")
-        cmd = comando_schtasks(home, hora, arquivo)
-        codigo, saida, erro = _rodar(cmd)
-        return {"status": "ok" if codigo == 0 else "erro", "plataforma": "windows", "comando": cmd,
-                "acao": linha_comando(home), "codigo": codigo, "saida": saida, "erro": erro, "hora": hora,
-                "executa_ao_voltar": True}
+        return registrar_tarefa_windows(home, hora, intervalo_horas)
     if sys.platform.startswith("linux"):
         base = Path.home() / ".config" / "systemd" / "user"
         _gravar_privado(base / f"{UNIDADE_LINUX}.service", conteudo_systemd_service(home))
