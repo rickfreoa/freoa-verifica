@@ -27,6 +27,12 @@ resolvida pela rota admitida na decisão 0085, sem consultar o Senado.
 6. Qualquer `Unavailable` encerra as chamadas. Todas as entradas seguintes
    recebem `nao_tentado`; aquelas com `conferir` também permanecem na lista de
    pendências. Ausência e divergência permitem seguir para a próxima entrada.
+   A chamada inteira de `semear_nucleo` compartilha uma guarda de execução,
+   reutilizando a externa quando existente. O resumo e seu JSON na CLI
+   preservam também `indisponibilidade` (nulo quando não houve interrupção;
+   caso contrário, rótulo, motivo e os campos de `Unavailable.classificacao()`).
+   Categoria não provada não é inferida. O campo é aditivo: `falhas` e a
+   interrupção incondicional continuam com o mesmo contrato (correção D5 r2).
 7. Cada inserção usa SAVEPOINT próprio, com prioridade zero, situação
    `nao_informada` e URL Planalto nula. Marcadores de captura nunca são escritos.
    A reexecução é idempotente. Erro SQL reverte só o item e é propagado; a

@@ -130,6 +130,44 @@ def test_unavailable_para_e_preserva_primeiro(conn, nucleo):
     assert [i.numero for i in indice.proximos(conn, 10)] == ["1"]
 
 
+def test_guarda_cobre_lote_reutiliza_externa_e_encerra(conn, nucleo):
+    from freoa_verifica.connectors.guarda import ativa, da_chamada
+
+    nucleo([entrada(), entrada(2)])
+    guardas = []
+
+    class Observador:
+        def resolve(self, key):
+            guardas.append(ativa())
+            return None
+
+    assert ativa() is None
+    indice.semear_nucleo(conn, Observador())
+    assert guardas[0] is not None
+    assert guardas[0] is guardas[1]
+    assert ativa() is None
+    with da_chamada() as externa:
+        indice.semear_nucleo(conn, Observador())
+        assert guardas[2] is guardas[3] is externa
+        assert ativa() is externa
+    assert ativa() is None
+
+
+@pytest.mark.parametrize("categoria", [None, "ambiental_desafio", "recusa_identificado", "fonte_fora"])
+def test_indisponibilidade_preserva_classificacao(conn, nucleo, categoria):
+    from freoa_verifica.connectors.guarda import ativa
+
+    nucleo([entrada(), entrada(2)])
+    exc = Unavailable("http_403", categoria, {"status": 403})
+    r = Resolvedor([exc])
+    resumo = indice.semear_nucleo(conn, r)
+    assert resumo.indisponibilidade == {"rotulo": "ato 1", "motivo": "http_403", **exc.classificacao()}
+    assert resumo.falhas == (("ato 1", "unavailable:http_403"), ("ato 2", "nao_tentado"))
+    assert len(r.chamadas) == 1
+    assert not resumo.completo
+    assert ativa() is None
+
+
 @pytest.mark.parametrize("marcador", ["capturado_em", "capture_id"])
 def test_retomada_preserva_linha_inteira_e_so_resolve_faltantes(conn, nucleo, marcador):
     nucleo([entrada(), entrada(2)])
@@ -199,7 +237,8 @@ def test_cli_nucleo_json_exit_e_home_sem_senado(tmp_path, monkeypatch, capsys, n
 
     nucleo([entrada(i) for i in (1, 2, 3)] if modo == "unavailable"
            else [entrada(conferir=modo == "pendente")])
-    r = Resolvedor([candidato("urn:lex:br:federal:lei:2020-01-01;1"), Unavailable("http_403")]
+    r = Resolvedor([candidato("urn:lex:br:federal:lei:2020-01-01;1"),
+                   Unavailable("http_403", "recusa_identificado", {"status": 403})]
                    if modo == "unavailable" else None)
 
     def criar(*, home):
@@ -221,6 +260,10 @@ def test_cli_nucleo_json_exit_e_home_sem_senado(tmp_path, monkeypatch, capsys, n
     if modo == "pendente":
         assert out["pendentes_conferir"] == ["ato 1"] and not r.chamadas
     if modo == "unavailable":
+        assert out["indisponibilidade"] == {
+            "rotulo": "ato 2", "motivo": "http_403", "categoria": "recusa_identificado",
+            "evidencia_indisponibilidade": {"status": 403},
+        }
         assert out["falhas"] == [["ato 2", "unavailable:http_403"], ["ato 3", "nao_tentado"]]
         assert len(r.chamadas) == 2
         with connect(tmp_path / "verifica.sqlite3") as c:

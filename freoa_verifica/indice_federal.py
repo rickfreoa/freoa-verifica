@@ -15,7 +15,7 @@ from datetime import date
 from importlib.resources import files
 from typing import Protocol
 
-from freoa_verifica.connectors.base import Candidate, Unavailable
+from freoa_verifica.connectors.base import Candidate, Unavailable, sob_guarda
 
 NUCLEO_TITULAR = files("freoa_verifica").joinpath("data/nucleo_titular.json")
 _PRIORIDADES = {"lei_complementar": 1, "lei": 2, "decreto_lei": 3, "medida_provisoria": 4}
@@ -69,6 +69,7 @@ class ResumoNucleo:
     pendentes_conferir: tuple[str, ...]
     falhas: tuple[tuple[str, str], ...]
     completo: bool
+    indisponibilidade: dict | None = None
 
 
 class IndexacaoParcial(Exception):
@@ -122,6 +123,7 @@ def _nucleo() -> set[str | tuple[str, str, int]]:
     return identidades
 
 
+@sob_guarda
 def semear_nucleo(conn: sqlite3.Connection, resolvedor: ResolvedorNucleo) -> ResumoNucleo:
     """Semeia candidatos com identidade literal da fonte, nunca captura ou selo.
 
@@ -140,6 +142,7 @@ def semear_nucleo(conn: sqlite3.Connection, resolvedor: ResolvedorNucleo) -> Res
     falhas: list[tuple[str, str]] = []
     vistas: set[tuple[str, str, int]] = set()
     interrompido = False
+    indisponibilidade = None
     for entrada in entradas:
         # Gancho legado de _nucleo: sem objeto não há autorização de resolução.
         if isinstance(entrada, str):
@@ -167,6 +170,7 @@ def semear_nucleo(conn: sqlite3.Connection, resolvedor: ResolvedorNucleo) -> Res
         try:
             candidato = resolvedor.resolve({"tipo": especie, "numero": numero, "ano": ano})
         except Unavailable as exc:
+            indisponibilidade = {"rotulo": rotulo, "motivo": exc.reason, **exc.classificacao()}
             falhas.append((rotulo, f"unavailable:{exc.reason}"))
             interrompido = True
             continue
@@ -210,7 +214,7 @@ def semear_nucleo(conn: sqlite3.Connection, resolvedor: ResolvedorNucleo) -> Res
             raise
         semeados += 1
     return ResumoNucleo(len(entradas), presentes, semeados, tuple(pendentes), tuple(falhas),
-                        presentes + semeados == len(entradas))
+                        presentes + semeados == len(entradas), indisponibilidade)
 
 
 def indexar(conn: sqlite3.Connection, fonte: SenadoLista) -> ResumoIndexacao:
