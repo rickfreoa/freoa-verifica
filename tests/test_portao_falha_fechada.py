@@ -194,18 +194,33 @@ import json, sys
 from datetime import datetime
 from pathlib import Path
 from freoa_verifica.connectors.base import Unavailable
-from tests.test_portao_falha_fechada import BUSCA2, criar
-from tests._camara_util import RelogioFalso, resposta
-p, t = criar(Path(sys.argv[1]), RelogioFalso(datetime.fromisoformat(sys.argv[2])), {BUSCA2: resposta(BUSCA2)})
+from freoa_verifica.connectors.camara_estado import Estado, Relogio
+from freoa_verifica.connectors.camara_portao import Portao
+
+class RelogioFixo(Relogio):
+    def agora(self):
+        return datetime.fromisoformat(sys.argv[2])
+
+    def sleep(self, segundos):
+        raise AssertionError('host bloqueado nao deve esperar para emitir')
+
+urls = []
+
+def transporte(url, **kwargs):
+    urls.append(url)
+    raise AssertionError('transporte acionado apesar do bloqueio persistido')
+
+p = Portao(transporte, estado=Estado(Path(sys.argv[1])), relogio=RelogioFixo())
 try:
-    p.obter(BUSCA2)
+    p.obter(sys.argv[3])
 except Unavailable as exc:
-    print(json.dumps({'bloqueio': exc.evidencia.get('bloqueio'), 'urls': t.urls}))
+    print(json.dumps({'bloqueio': exc.evidencia.get('bloqueio'), 'urls': urls}))
 else:
     raise AssertionError('segundo pedido admitido')
 """
-    filho = subprocess.run([sys.executable, "-X", "utf8", "-B", "-c", codigo, str(tmp_path),
-                            relogio.agora().isoformat()], cwd=Path(__file__).resolve().parents[1],
+    # Como na wheel: o filho não pode importar auxiliares pelo diretório corrente.
+    filho = subprocess.run([sys.executable, "-X", "utf8", "-B", "-P", "-c", codigo, str(tmp_path),
+                            relogio.agora().isoformat(), BUSCA2], cwd=Path(__file__).resolve().parents[1],
                            capture_output=True, text=True, encoding="utf-8", timeout=60)
     assert filho.returncode == 0, filho.stdout + filho.stderr
     assert json.loads(filho.stdout) == {"bloqueio": DESCONHECIDO, "urls": []}
