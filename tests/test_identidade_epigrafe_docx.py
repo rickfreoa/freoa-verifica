@@ -38,10 +38,15 @@ REMISSOES = [
 
 
 def _docx(linhas):
+    return _docx_xml(''.join(
+        f'<w:p><w:r><w:t>{escape(linha)}</w:t></w:r></w:p>'
+        for linha in linhas))
+
+
+def _docx_xml(corpo):
     xml = ('<w:document xmlns:w="http://schemas.openxmlformats.org/'
-           'wordprocessingml/2006/main"><w:body>' + ''.join(
-               f'<w:p><w:r><w:t>{escape(linha)}</w:t></w:r></w:p>'
-               for linha in linhas) + '</w:body></w:document>')
+           'wordprocessingml/2006/main"><w:body>' + corpo
+           + '</w:body></w:document>')
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as zf:
         zf.writestr("word/document.xml", xml.encode("utf-8"))
@@ -100,6 +105,46 @@ def test_r4_nao_pula_paragrafo_vazio_na_data():
     assert resultado.identity.status != "verified"
     assert doc.title == ""
     assert declared_identity(doc) == (None, None)
+
+
+VAZIOS_XML = [
+    '<w:p/>',
+    '<w:p><w:pPr><w:keepNext/></w:pPr></w:p>',
+    '<w:p><w:r><w:br/></w:r></w:p>',
+    '<w:p><w:r><w:tab/></w:r></w:p>',
+    '<w:p><w:r><w:t/></w:r></w:p>',
+    '<w:p><w:r><w:t xml:space="preserve"> \t </w:t></w:r></w:p>',
+]
+
+
+@pytest.mark.parametrize("vazio", VAZIOS_XML,
+                         ids=["p", "propriedades", "quebra", "tab", "t", "espacos"])
+@pytest.mark.parametrize("quantidade", [1, 2, 5, 20])
+def test_r4_preserva_intervalos_xml(vazio, quantidade):
+    corpo = ('<w:p><w:r><w:t>RESOLUÇÃO CVM Nº 44, DE 23 DE</w:t></w:r></w:p>'
+             + vazio * quantidade
+             + '<w:p><w:r><w:t>AGOSTO DE 2021</w:t></w:r></w:p>'
+             + f'<w:p><w:r><w:t>{TITULO}</w:t></w:r></w:p>'
+             + '<w:p><w:r><w:t>Art. 1º Texto.</w:t></w:r></w:p>')
+    doc, resultado = _verificar(_docx_xml(corpo))
+    assert resultado.identity.status != "verified"
+    assert doc.title == ""
+    assert declared_identity(doc) == (None, None)
+
+
+def test_vazios_preservam_ementa_e_corpo():
+    corpo = (f'<w:p><w:r><w:t>{TITULO}</w:t></w:r></w:p>'
+             + '<w:p/>' * 65
+             + '<w:p><w:r><w:t>Dispõe sobre exemplo.</w:t></w:r></w:p>'
+             + '<w:p><w:r><w:t>Art. 1º Texto.</w:t></w:r></w:p>')
+    doc, resultado = _verificar(_docx_xml('<w:p/>' * 65 + corpo))
+    controle, _ = _verificar(_docx([
+        TITULO, 'Dispõe sobre exemplo.', 'Art. 1º Texto.',
+    ]))
+    assert resultado.identity.status == "verified"
+    assert doc.ementa == controle.ementa == 'Dispõe sobre exemplo.'
+    assert doc.text == controle.text
+    assert doc.provisions == controle.provisions
 
 
 @pytest.mark.parametrize("propria", [PROPRIAS[2], PROPRIAS[4], PROPRIAS[8]])

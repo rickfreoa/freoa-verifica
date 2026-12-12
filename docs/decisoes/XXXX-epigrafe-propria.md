@@ -166,3 +166,24 @@ Devolvido ao Fable: autorizar a preservação dos parágrafos vazios em
 versão), mantendo o descarte deles nos demais percursos de extração.
 Não há mudança em `identity.py`; a função compartilhada recusa corretamente
 a sequência quando recebe o parágrafo vazio. A extensão não está aprovada.
+
+### Correção da pendência R4 — t35ayr2, 2026-12-12
+
+A solicitação da rodada 2 autoriza corrigir a classe inteira do bloqueador
+acima. `_read_paragraphs` passa a conservar em cada parágrafo textual seu
+índice na sequência XML original; `_title_ementa` restitui as lacunas como
+linhas vazias somente para `epigrafe_propria`. Assim, parágrafos vazios,
+somente com propriedades, quebra, tabulação ou texto vazio não tornam
+consecutivas partes separadas da data. Espaços normalizados continuam vazios.
+
+O percurso da ementa, inclusive seu limite de 60 parágrafos, e a extração do
+corpo conservam exatamente a sequência anterior. O sufixo passa a
+`-cvm-editorial6` para distinguir a interpretação corrigida. Não se altera
+`identity.py`, a gramática R4, cabeçalhos, prefixos ou capturas reais.
+
+As regressões sintéticas em memória cruzam seis formas XML de vazio com
+1, 2, 5 e 20 ocorrências, seguidas também de remissão nua. Antes da correção,
+20 combinações e a reprodução já existente confirmavam indevidamente; os
+quatro casos com espaços já recusavam. Um controle preserva ementa e corpo
+mesmo com 65 parágrafos vazios antes do título e antes da ementa. Os controles
+de data consecutiva e das quatro capturas reais permanecem sem xfail.
