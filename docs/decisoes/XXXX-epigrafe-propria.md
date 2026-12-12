@@ -133,3 +133,36 @@ Regressões sintéticas em memória no arquivo de integração cobrem os quatro
 perfis compartilhados, parsers Planalto/PDF, caminho público com artigo e
 texto e controles de números inteiros e pontuados válidos. Nenhuma captura
 real, gramática de citação ou lista de espécies foi alterada.
+
+## Epígrafe própria no DOCX da CVM, 2026-12-12
+
+Task 3.5ay: R1 a R4 e R6 passam a reger também a seleção do título no
+perfil `cvm_docx`. `_title_ementa` aplica `epigrafe_propria` aos parágrafos
+do corpo em ordem. Uma remissão posterior, mesmo como linha nua, não
+substitui nem completa a primeira epígrafe; permanece somente a continuação
+estrita de data de R4. Epígrafe não reconhecida ou incompleta devolve título
+vazio, sem identidade. Nenhum cabeçalho ou prefixo foi acrescentado.
+
+A extração da ementa conserva o percurso editorial anterior, separado do
+título devolvido. O sufixo do parser passa de `-cvm-editorial4` para
+`-cvm-editorial5`. Modelo persistido anterior continua no escopo da 3.5az.
+
+A regressão usa DOCX sintético gerado em memória por zipfile/XML: matriz de
+40 combinações, reproduções CMN e portaria com remissão nua, incompletude,
+cabeçalho conhecido e data em dois parágrafos. As capturas reais 044, 080,
+160 e 175 são controles com chaves manuais e hashes do manifesto.
+
+### Pendência da auditoria Sol — R4, 2026-12-12
+
+O incremento ainda não atende integralmente R4: `_read_paragraphs` descarta
+parágrafos sem texto antes de `_title_ementa`. Assim, a sequência
+`RESOLUÇÃO CVM Nº 44, DE 23 DE`, parágrafo vazio, `AGOSTO DE 2021`
+chega ao seletor como dois parágrafos consecutivos e confirma indevidamente
+a identidade. A regressão pública `test_r4_nao_pula_paragrafo_vazio_na_data`
+registra o bloqueador, sem xfail ou enfraquecimento de asserção.
+
+Devolvido ao Fable: autorizar a preservação dos parágrafos vazios em
+`_read_paragraphs` (fora do escopo original, restrito a `_title_ementa` e
+versão), mantendo o descarte deles nos demais percursos de extração.
+Não há mudança em `identity.py`; a função compartilhada recusa corretamente
+a sequência quando recebe o parágrafo vazio. A extensão não está aprovada.

@@ -28,7 +28,7 @@ from freoa_verifica.parsers.paths import (
 )
 from freoa_verifica.parsers.sentinel import run_sentinels
 
-PARSER_VERSION = HTML_PARSER_VERSION + "-cvm-editorial4"
+PARSER_VERSION = HTML_PARSER_VERSION + "-cvm-editorial5"
 
 W_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 NS = {"w": W_NS}
@@ -454,6 +454,9 @@ def _max_depth(el, depth: int = 0) -> int:
 
 
 def _title_ementa(paras: list[_Para]) -> tuple[str, str | None]:
+    from freoa_verifica.identity import epigrafe_propria
+
+    # A busca editorial abaixo permanece apenas para a extração da ementa.
     title = ""
     ementa = None
     for para in paras[:60]:
@@ -470,7 +473,7 @@ def _title_ementa(paras: list[_Para]) -> tuple[str, str | None]:
             break
         if _ART_RE.match(t):
             break
-    return title, ementa
+    return epigrafe_propria(para.text for para in paras), ementa
 
 
 def _classify(text: str) -> tuple[str, dict] | None:
