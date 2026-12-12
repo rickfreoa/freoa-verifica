@@ -213,6 +213,7 @@ def test_nenhum_pedido_de_rede_nas_fachadas(svc, resolver, proibir_rede):
 
 # 8 -------------------------------------------------------------------------------------------------------------
 
+@pytest.mark.repositorio  # lê docs/ do checkout; fora da seleção da wheel
 def test_decisao_traz_teto_numeradores_e_criterio():
     texto = DECISAO.read_text(encoding="utf-8")
     assert "5% por diploma do núcleo" in texto
