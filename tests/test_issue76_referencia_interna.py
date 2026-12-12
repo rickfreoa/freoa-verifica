@@ -120,9 +120,29 @@ def test_verificar_texto_estados_e_evidencia_por_citacao(verifica_populada):
 
 
 def test_verificar_texto_cc_sem_excecao_e_com_dois_resultados(verifica_populada):
-    svc, _, _ = verifica_populada
-    r = svc.verificar_texto("Art. 14 do CC. Conforme o CC, aplica-se o art. 5.")
-    assert len(r["citacoes"]) >= 1
+    svc, rw, _ = verifica_populada
+    texto = "Art. 14 do CC. Conforme o CC, aplica-se o art. 5."
+    r = svc.verificar_texto(texto)
+    # Estados da auditoria D5 r2; campos reconferidos executando os métodos da main (5252b1b).
+    assert r["total"] == 2
+    assert len(r["citacoes"]) == 2
+    assert [c["status"] for c in r["citacoes"]] == ["indisponivel", "requer_conferencia"]
+    assert [c["citacao"] for c in r["citacoes"]] == ["Art. 14 do CC", "CC"]
+    assert [c["span"] for c in r["citacoes"]] == [[0, 13], [26, 28]]
+    assert [c["caminho"] for c in r["citacoes"]] == ["art14", None]
+    assert [c["confidence"] for c in r["citacoes"]] == ["exata", "provavel"]
+    assert [c["identity"]["status"] for c in r["citacoes"]] == ["unavailable", "unknown"]
+    assert [c["identity"]["reason_code"] for c in r["citacoes"]] == [
+        "COBERTURA", "ASSOCIACAO_REQUER_CONFERENCIA"]
+    for c in r["citacoes"]:
+        inicio, fim = c["span"]
+        assert c["citacao"] == texto[inicio:fim]
+        assert c["citacao"]
+        assert c["identity"]["status"] != "verified"
+        assert rw.capture_id not in _ids_de_evidencia(c)
+        assert c["verificacao"]["run_id"]
+        assert c["verificacao"]["identity"] == c["identity"]
+        assert c["text"] == c["verificacao"]["text"]
     assert all(c["status"] in {"indisponivel", "formato_invalido", "requer_conferencia", "ambigua"}
                for c in r["citacoes"])  # acervo sem o CC: nunca confirma
 
@@ -146,9 +166,44 @@ def test_verificar_texto_passa_pela_fachada_guardada_com_referencia_da_propria_c
     assert vistos and all(ref is None for _, ref in vistos)
 
 
-def test_referencia_de_texto_e_de_uso_unico_e_nao_vaza(verifica_populada):
-    svc, _, _ = verifica_populada
-    svc.verificar_texto(LSA)
+@pytest.mark.parametrize("aninhada", [LSA, ECA], ids=["mesma_entrada", "outra_obra"])
+@pytest.mark.parametrize("falha", [False, True], ids=["retorno", "excecao"])
+def test_referencia_de_texto_e_de_uso_unico_e_nao_vaza(verifica_populada, monkeypatch, aninhada, falha):
+    svc, rw, _ = verifica_populada
+    original = Verifica._verificar_citacao_com_referencia
+    referencias = []
+    resultados = []
+
+    def espia(self, citacao, *a, **kw):
+        referencias.append((citacao, kw["_cite"], kw["_path"]))
+        if len(referencias) == 1:
+            # Antes do finally de verificar_texto: a chamada aninhada já deve estar sem referência,
+            # inclusive quando o texto é idêntico e a guarda de raw/path não detectaria o vazamento.
+            resultados.append(self.verificar_citacao(aninhada))
+            if falha:
+                raise RuntimeError("falha apos chamada aninhada")
+        return original(self, citacao, *a, **kw)
+
+    monkeypatch.setattr(Verifica, "_verificar_citacao_com_referencia", espia)
+    if falha:
+        with pytest.raises(RuntimeError, match="falha apos chamada aninhada"):
+            svc.verificar_texto(LSA)
+    else:
+        r = svc.verificar_texto(LSA)
+        assert [c["status"] for c in r["citacoes"]] == ["encontrada"]
+        assert r["citacoes"][0]["identity"]["status"] == "verified"
+        assert _ids_de_evidencia(r["citacoes"][0]) == {rw.capture_id}
+    assert len(referencias) == 2
+    citacao, cite, path = referencias[0]
+    assert cite is not None and cite.raw == citacao and cite.path == path
+    assert referencias[1] == (aninhada, None, None)
+    assert len(resultados) == 1
+    if aninhada == LSA:
+        assert resultados[0]["identity"]["status"] == "verified"
+        assert _ids_de_evidencia(resultados[0]) == {rw.capture_id}
+    else:
+        assert resultados[0]["identity"]["status"] != "verified"
+        assert rw.capture_id not in _ids_de_evidencia(resultados[0])
     assert fachada._REFERENCIA_DE_TEXTO.get() is None
     antes = _runs(svc)
     out = svc.verificar_citacao(ECA)  # nada herdado da chamada anterior: nenhum ValueError
