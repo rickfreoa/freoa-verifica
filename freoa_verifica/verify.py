@@ -1103,6 +1103,34 @@ def _respeitar_confianca_do_apelido_novo(result: VerificationResult) -> None:
     result.temporal.status, result.temporal.reason_code = "unknown", "ASSOCIACAO_REQUER_CONFERENCIA"
 
 
+FLAGS_CONFIANCA_CITACAO = frozenset({
+    "citacao_composta", "inciso_nao_canonico", "dispositivo_nao_selecionado",
+    "residuo_de_dispositivo",
+    "complemento_de_dispositivo_apos_a_norma",
+})
+
+
+def _respeitar_confianca_da_citacao(result: VerificationResult) -> None:
+    """Associação provável de norma não confirma nem persiste caminho parcial."""
+    c = result.citation
+    if c is None or result.identity.status != "verified":
+        return
+    # P3 conserva a confiança de uma lista na API de citação, mas não prova
+    # o texto de todos os caminhos ao verificar somente o primeiro deles.
+    composta = c.kind == "norma" and c.confidence == "exata" and len({
+        (item.work, item.path) for item in extract(c.raw) if item.path is not None
+    }) > 1
+    if c.confidence != "provavel" and not composta:
+        return
+    if c.kind != "norma" and not c.apelido_novo and not FLAGS_CONFIANCA_CITACAO.intersection(c.flags):
+        return
+    result.identity.status, result.identity.reason_code = "unknown", "ASSOCIACAO_REQUER_CONFERENCIA"
+    if result.text.status in {"verified", "not_assessed"}:
+        result.text.status, result.text.reason_code = "not_assessed", "ASSOCIACAO_REQUER_CONFERENCIA"
+    if result.temporal.status in {"verified", "not_assessed"}:
+        result.temporal.status, result.temporal.reason_code = "unknown", "ASSOCIACAO_REQUER_CONFERENCIA"
+
+
 def _persist(
     conn: sqlite3.Connection | None,
     citacao: str,
@@ -1112,6 +1140,7 @@ def _persist(
     result: VerificationResult,
 ) -> VerificationResult:
     _respeitar_confianca_do_apelido_novo(result)
+    _respeitar_confianca_da_citacao(result)
     if conn is not None:
         result.run_id = persistir_resultado(conn, citacao, trecho, data, modo, _result_to_json(result))
     return result
