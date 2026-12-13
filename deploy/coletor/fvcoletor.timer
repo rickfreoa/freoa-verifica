@@ -1,0 +1,11 @@
+[Unit]
+Description=Coleta periodica FREOA (UTC)
+
+[Timer]
+OnCalendar=*-*-* 05:43:00 UTC
+Persistent=true
+RandomizedDelaySec=300
+Unit=fvcoletor.service
+
+[Install]
+WantedBy=timers.target

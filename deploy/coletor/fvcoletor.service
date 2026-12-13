@@ -1,0 +1,34 @@
+[Unit]
+Description=Manutencao e exportacao do acervo publico FREOA
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=fvcoletor
+Group=fvcoletor
+WorkingDirectory=/var/lib/fvcoletor
+Environment=HOME=/var/lib/fvcoletor
+Environment=FV_HOME=/var/lib/fvcoletor/acervo
+Environment=TMPDIR=/var/lib/fvcoletor/tmp
+Environment=PLAYWRIGHT_BROWSERS_PATH=/opt/fvcoletor/chromium
+Environment=PYTHONDONTWRITEBYTECODE=1
+LoadCredential=caixa-token:/etc/fvcoletor/caixa-token
+ExecStart=/opt/fvcoletor/venv/bin/python -B /opt/fvcoletor/executar.py /etc/fvcoletor/parametros.env
+UMask=0077
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/fvcoletor
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+TimeoutStartSec=6h
+
+[Install]
+WantedBy=multi-user.target
