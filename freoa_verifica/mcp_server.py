@@ -109,17 +109,20 @@ class FundamentoTemporalConferencia(BaseModel):
 EvidenciasConferencia = Annotated[list[EvidenciaConferencia], Field(max_length=100)]
 
 
-def _service(home: str | None = None, registro: str | None = None) -> Verifica:
+def _service(home: str | None = None, registro: str | None = None, *, temporarios_em_memoria: bool = False) -> Verifica:
     chave = str(Path(home).expanduser().resolve()) if home else str(data_home())
     with _servicos_lock:
         svc = _servicos.get(chave)
         if svc is None:
-            svc = _servicos[chave] = Verifica(home=chave, registro=registro, exigir_acervo=True, max_concorrencia=servidor_max_concorrencia())
+            svc = _servicos[chave] = Verifica(home=chave, registro=registro, exigir_acervo=True,
+                max_concorrencia=servidor_max_concorrencia(), temporarios_em_memoria=temporarios_em_memoria)
         elif normalizar_registro(registro) != svc.registro:
             # C5: nunca gravar mais (nem aceitar em silêncio uma promessa de gravar menos) do que o serviço faz
             raise ValueError(
                 f"conflito de política de registro: serviço do home já usa {svc.registro!r}, "
                 f"pedido {normalizar_registro(registro)!r} (argumento > FV_REGISTRO > padrão)")
+        if svc._temporarios_em_memoria != temporarios_em_memoria:
+            raise ValueError("conflito de política de temporários do serviço")
     return svc
 
 
@@ -173,7 +176,8 @@ def _wrap_dispositivo_resposta(data: dict[str, Any]) -> dict[str, Any]:
     if isinstance(sit, dict) and isinstance(sit.get("texto_oficial"), str):
         out["situacao_obra"] = {**sit, "texto_oficial": _wrap_oficial(sit["texto_oficial"])}
     return out
-def create_mcp(home: str | None = None, registro: str | None = None, *, _options: dict | None = None) -> FastMCP:
+def create_mcp(home: str | None = None, registro: str | None = None, *, _options: dict | None = None,
+               _service_options: dict | None = None) -> FastMCP:
     """Cria o servidor MCP com ferramentas espelhando a fachada (exceto sincronizar)."""
     mcp = FastMCP(
         name="freoa-verifica",
@@ -183,7 +187,7 @@ def create_mcp(home: str | None = None, registro: str | None = None, *, _options
     registro = normalizar_registro(registro)  # política efetiva fixada na criação (argumento > ambiente > padrão)
 
     def svc_() -> Verifica:
-        return Protegido(_service(home, registro))  # type: ignore[return-value]
+        return Protegido(_service(home, registro, **(_service_options or {})))  # type: ignore[return-value]
 
     aviso = svc_().acervo_status()
     if aviso:

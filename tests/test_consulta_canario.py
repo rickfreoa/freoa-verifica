@@ -1,5 +1,6 @@
 """Canário offline em processo Windows isolado; tudo sintético, sem fonte real."""
 import importlib.util
+import hashlib
 import json
 import os
 import secrets
@@ -37,6 +38,17 @@ def test_scanner_detecta_ate_cruzamento_de_bloco(tmp_path, canario):
     assert not canario.varrer([tmp_path], marker)
 
 
+@pytest.mark.parametrize('arguments', [False, True])
+def test_scanner_detecta_digest_sem_conteudo(tmp_path, canario, arguments):
+    marker = b'FVZDR_consulta_sintetica'
+    value = json.dumps({'q': marker.decode(), 'fonte': '__somente_local__'},
+                       sort_keys=True).encode() if arguments else marker
+    for digest in (hashlib.sha256(value).digest(), hashlib.sha256(value).hexdigest().encode()):
+        (tmp_path / 'registro.bin').write_bytes(b'x' * (1024 * 1024 - 10) + digest)
+        assert canario.varrer([tmp_path], marker)
+        assert canario.varrer_mounts([str(tmp_path)], marker)
+
+
 def test_canario_falha_para_servicos_antes_de_propagar(monkeypatch, canario):
     calls = []
     def fail(*args):
@@ -55,6 +67,7 @@ def test_canario_consulta_e_erro_processo_isolado(tmp_path, canario):
     home = tmp_path / 'acervo'
     svc = Verifica(home=home)
     svc.close()
+    database_before = (home / 'verifica.sqlite3').read_bytes()
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     public = key.public_key().public_bytes(serialization.Encoding.PEM,
                                          serialization.PublicFormat.SubjectPublicKeyInfo)
@@ -110,3 +123,8 @@ def test_canario_consulta_e_erro_processo_isolado(tmp_path, canario):
             process.terminate()
             process.wait(timeout=20)
     assert not canario.varrer([tmp_path], marker.encode())
+    # Detecta inclusive registros só com HMAC/IDs que não contêm a marca literal.
+    assert (home / 'verifica.sqlite3').read_bytes() == database_before
+    import sqlite3
+    with sqlite3.connect((home / 'verifica.sqlite3').as_uri() + '?mode=ro', uri=True) as conn:
+        assert conn.execute('SELECT count(*) FROM run').fetchone()[0] == 0

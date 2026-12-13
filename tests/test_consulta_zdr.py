@@ -45,14 +45,19 @@ def test_firewall_443_so_faixas_ssh_so_tailnet():
         assert not mod.firewall_ok(text + extra + '\n', allowed)
 
 
-def test_sqlite_temporarios_em_memoria(verifica_populada, monkeypatch):
+@pytest.mark.parametrize('temporarios_em_memoria', [False, True])
+def test_sqlite_temporarios_opt_in(verifica_populada, monkeypatch, temporarios_em_memoria):
+    import sqlite3
     from freoa_verifica.service import Verifica
 
     verifica_populada = verifica_populada[0]
     verifica_populada.close()
     monkeypatch.setenv('FV_READ_ONLY', '1')
-    svc = Verifica(home=verifica_populada.home)
-    assert svc.conn.execute('PRAGMA temp_store').fetchone()[0] == 2
+    options = {'temporarios_em_memoria': True} if temporarios_em_memoria else {}
+    svc = Verifica(home=verifica_populada.home, **options)
+    with sqlite3.connect(':memory:') as default:
+        expected = 2 if temporarios_em_memoria else default.execute('PRAGMA temp_store').fetchone()[0]
+    assert svc.conn.execute('PRAGMA temp_store').fetchone()[0] == expected
     with pytest.raises(Exception, match='readonly'):
         svc.conn.execute("DELETE FROM work")
     svc.close()
@@ -86,6 +91,62 @@ def test_oauth_valida_identidade_audiencia_escopo_expiracao(oauth):
                   {'scope': 'outro'}, {'exp': 1}):
         assert verify({**claims, **delta}) is None
     assert asyncio.run(verifier.verify_token('token-invalido')) is None
+
+
+def test_zdr_nao_produz_registro_nem_hmac(verifica_populada, monkeypatch, oauth, capsys):
+    import logging
+    from freoa_verifica import consulta_zdr, mcp_server, registro, service
+
+    svc, rw, _ = verifica_populada
+    home = svc.home
+    svc.close()
+    before = (home / 'verifica.sqlite3').read_bytes()
+    # app_zdr configura o processo dedicado; restaura o ambiente do runner.
+    for name in ('FV_READ_ONLY', 'FV_OFFLINE', 'FV_REGISTRO'):
+        monkeypatch.setenv(name, '0')
+    monkeypatch.setattr(logging.root.manager, 'disable', logging.root.manager.disable)
+
+    def proibido(*args, **kwargs):
+        pytest.fail('ZDR tentou produzir registro ou digest de entrada')
+
+    monkeypatch.setattr(service, 'persistir_resultado', proibido)
+    monkeypatch.setattr(registro, 'hmac_entrada', proibido)
+    consulta_zdr.app_zdr(oauth[0].config, str(home))
+    zdr = mcp_server._servicos[str(home)]
+    capsys.readouterr()  # aviso de acervo na inicialização, anterior às consultas
+    try:
+        assert zdr.conn.execute('PRAGMA temp_store').fetchone()[0] == 2
+        calls = [
+            lambda: zdr.buscar_legislacao('consulta_sintetica', fonte='__somente_local__'),
+            lambda: zdr.verificar_citacao('art. 254-A da Lei 6.404/76', trecho='trecho_sintetico'),
+            lambda: zdr.verificar_texto('art. 254-A da Lei 6.404/76'),
+            lambda: zdr.obter_dispositivo(work_id=rw.work_id, caminho='art254-A'),
+        ]
+        for call in calls:
+            out = call()
+            assert out.get('run_id') is None
+        with pytest.raises((ValueError, TypeError)):
+            zdr.buscar_legislacao({'invalido': 'consulta_sintetica'})
+        assert zdr.conn.execute('SELECT count(*) FROM run').fetchone()[0] == 0
+        assert (home / 'verifica.sqlite3').read_bytes() == before
+        assert capsys.readouterr() == ('', '')
+    finally:
+        mcp_server._servicos.pop(str(home)).close()
+
+
+def test_cache_mcp_recusa_politica_de_temporarios_divergente(verifica_populada, monkeypatch):
+    from freoa_verifica import mcp_server
+
+    svc = verifica_populada[0]
+    svc.close()
+    monkeypatch.setenv('FV_READ_ONLY', '1')
+    home = str(svc.home)
+    try:
+        mcp_server._service(home)
+        with pytest.raises(ValueError, match='temporários'):
+            mcp_server._service(home, temporarios_em_memoria=True)
+    finally:
+        mcp_server._servicos.pop(home).close()
 
 
 @pytest.mark.repositorio

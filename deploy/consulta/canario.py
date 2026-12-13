@@ -1,5 +1,6 @@
 """Canário real: token só em tmpfs, marca só em RAM. Nunca imprime corpo ou marca."""
 import json
+import hashlib
 import os
 import secrets
 import subprocess
@@ -11,6 +12,8 @@ from urllib.parse import urlsplit
 
 def varrer(roots, marker):
     """Falha em leitura impossível; não segue symlink para fora do escopo."""
+    markers = padroes(marker)
+    overlap = max(map(len, markers))
     found = False
     for root in roots:
         for directory, dirs, files in os.walk(root, followlinks=False, onerror=lambda e: (_ for _ in ()).throw(e)):
@@ -22,10 +25,28 @@ def varrer(roots, marker):
                 with p.open('rb') as f:
                     tail = b''
                     for chunk in iter(lambda: f.read(1024 * 1024), b''):
-                        if marker in tail + chunk:
+                        if any(m in tail + chunk for m in markers):
                             found = True
-                        tail = chunk[-len(marker):]
+                        tail = chunk[-overlap:]
     return found
+
+
+def padroes(marker):
+    """Marca sintética e SHA256 simples: inclusive consulta curta e argumentos."""
+    try:
+        text = marker.decode()
+    except UnicodeDecodeError:
+        args = ()
+    else:
+        args = ({'q': text, 'fonte': '__somente_local__'},
+                {'citacao': text, 'trecho': text}, {'texto': text},
+                {'work_id': text, 'caminho': 'art1'})
+    values = [marker] + [json.dumps(a, sort_keys=sort, ensure_ascii=False,
+                                   separators=separators).encode()
+                         for a in args for sort in (False, True)
+                         for separators in (None, (',', ':'))]
+    return [marker] + [v for value in values for v in
+                       (hashlib.sha256(value).digest(), hashlib.sha256(value).hexdigest().encode())]
 
 
 def enviar(url, token, marker):
@@ -55,6 +76,22 @@ def enviar(url, token, marker):
     if 'result' not in good or good['result'].get('isError') or not (
             bad.get('error') or bad.get('result', {}).get('isError')):
         raise RuntimeError('canario_nao_exercitou_consulta_e_erro')
+    # Os caminhos que em modo gravável produzem recibos também são exercitados.
+    for i, (name, arguments) in enumerate((
+            ('verificar_citacao', {'citacao': marker, 'trecho': marker}),
+            ('verificar_texto', {'texto': marker}),
+            ('obter_dispositivo', {'work_id': marker, 'caminho': 'art1'})), start=4):
+        response = post({**base, 'id': i, 'method': 'tools/call', 'params': {
+            'name': name, 'arguments': arguments}})
+        result = response.get('result', {})
+        if not result or result.get('isError'):
+            raise RuntimeError('canario_nao_exercitou_recibo')
+        # Além da varredura: recusa qualquer recibo emitido na resposta MCP.
+        data = result.get('structuredContent')
+        if data is None:
+            data = json.loads(result['content'][0]['text'])
+        if data.get('run_id') is not None or (data.get('registro') or {}).get('gravado'):
+            raise RuntimeError('canario_detectou_registro')
 
 
 def real(url, token_path):
@@ -85,7 +122,7 @@ def _real(url, token_path):
     # Scanner não atravessa mounts: cada um é examinado pela lista acima.
     leaked = varrer_mounts(roots, marker.encode())
     journal = subprocess.check_output(['/usr/bin/journalctl', '--no-pager', '-o', 'cat'])
-    if leaked or marker.encode() in journal:
+    if leaked or any(m in journal for m in padroes(marker.encode())):
         raise RuntimeError('canario_detectou_persistencia')
     subprocess.run(['/usr/bin/systemctl', 'start', 'fvconsulta', 'caddy'], check=True)
     print('canario ok')
@@ -94,6 +131,8 @@ def _real(url, token_path):
 def varrer_mounts(roots, marker):
     # Evita /proc e dispositivos ao atravessar a raiz; só arquivos regulares.
     import stat
+    markers = padroes(marker)
+    overlap = max(map(len, markers))
     found = False
     mountpoints = set(roots)
     for root in roots:
@@ -107,8 +146,8 @@ def varrer_mounts(roots, marker):
                         with p.open('rb') as f:
                             tail = b''
                             for chunk in iter(lambda: f.read(1024 * 1024), b''):
-                                found |= marker in tail + chunk
-                                tail = chunk[-len(marker):]
+                                found |= any(m in tail + chunk for m in markers)
+                                tail = chunk[-overlap:]
                 except FileNotFoundError:
                     # /run pode mudar; disco persistente não é dispensado.
                     if not str(p).startswith(('/run/', '/tmp/')):  # noqa: S108 — varredura tmpfs, sem gravação

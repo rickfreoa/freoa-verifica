@@ -708,9 +708,11 @@ class Verifica:
         registro: str | None = None,
         max_concorrencia: int | None = None,
         exigir_acervo: bool = False,
+        temporarios_em_memoria: bool = False,
     ) -> None:
         self.home = Path(home).expanduser().resolve() if home else data_home()
         self.registro = normalizar_registro(registro)
+        self._temporarios_em_memoria = temporarios_em_memoria
         self.exigir_acervo = exigir_acervo  # servidores: aviso acervo_incompleto nas respostas
         self._acervo_cache: tuple[bool, dict | None] | None = None
         self._read_only = os.environ.get("FV_READ_ONLY", "").strip().lower() in {"1", "true", "yes"}
@@ -825,9 +827,10 @@ class Verifica:
         conn.execute("PRAGMA busy_timeout=30000")
         if self._read_only:
             conn.execute("PRAGMA query_only=ON")
-            conn.execute("PRAGMA temp_store=MEMORY")
         else:
             conn.execute("PRAGMA journal_mode=WAL")
+        if self._temporarios_em_memoria:
+            conn.execute("PRAGMA temp_store=MEMORY")
         with self._conn_lock:
             self._all_conns.append((conn, threading.current_thread()))
         return conn

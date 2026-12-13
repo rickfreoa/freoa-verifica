@@ -137,7 +137,9 @@ def app_zdr(config: Config, home: str):
     transport = {'stateless_http': True, 'json_response': True, 'transport_security': security}
     if 'stateless_http' in inspect.signature(FastMCP).parameters:
         options.update(transport)
-    server = create_mcp(home=home, registro='sem_conteudo', _options=options)
+    # Somente leitura já impede os recibos de execução, inclusive seus HMACs.
+    server = create_mcp(home=home, registro='sem_conteudo', _options=options,
+                        _service_options={'temporarios_em_memoria': True})
     # SDK v1/v2: v2 recebe opções de transporte no método.
     http_options = {}
     if 'max_request_body_size' in inspect.signature(server.streamable_http_app).parameters:
