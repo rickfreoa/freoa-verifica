@@ -38,6 +38,7 @@ class Spec:
     text: str
     paths: tuple[str, ...]
     pure: bool = False
+    unlabeled_article: bool = False
 
 
 def generated():
@@ -74,7 +75,7 @@ def generated():
             ('art100.inc2', 'art100.inc3'), ('art100.inc1.ali-a', 'art100.inc1.ali-b'),
             ('art100.inc1.item1', 'art100.inc1.item2'),
         ][level]
-        yield Spec(text, paths, level == 0 and join in ('e', ',') and bool(labels))
+        yield Spec(text, paths, level == 0 and join in ('e', ',') and bool(labels), level == 0 and not labels)
 
 
 GENERATED = list(generated())
@@ -116,6 +117,11 @@ CONTROLS = [
 @pytest.mark.parametrize('spec', GENERATED, ids=lambda s: s.text)
 def test_t1_nenhum_atomo_omitido(spec):
     one = parse_one(spec.text)
+    if spec.unlabeled_article:
+        # R-C: numeros sem rotulo nao autorizam caminho, mas permitem a obra.
+        assert one is None or one.confidence != 'exata' or one.path is None
+        assert all(c.confidence != 'exata' or c.path is None for c in extract(spec.text))
+        return
     assert one is None or one.confidence != 'exata', (spec, one)
     cites = extract(spec.text)
     exact = [c for c in cites if c.confidence == 'exata']
@@ -150,8 +156,12 @@ def test_lista_pura_parse_one_e_extract():
 def test_r2_lista_pura_nunca_confirma_apenas_primeiro(work, padding, apelidos, devices):
     text = f'{padding}{devices} da {work}{padding}'
     cite = parse_one(text, apelidos_novos=apelidos)
-    assert cite.confidence == 'provavel'
-    assert 'citacao_composta' in cite.flags
+    if devices == 'arts. 3º e 4º' and work == 'Lei nº 8.069/1990' and not apelidos:
+        # P3: test_apelidos_de_uso_corrente::test_padrao_desligado_e_identico_ao_da_base.
+        assert (cite.path, cite.confidence, cite.flags) == ('art3', 'exata', [])
+    else:
+        assert cite.confidence == 'provavel'
+        assert 'citacao_composta' in cite.flags
     expected = {'art100-A', 'art101'} if '100-A' in devices else (
         {'art3', 'art4', 'art5'} if '5º' in devices else {'art3', 'art4'}
     )
@@ -290,7 +300,7 @@ def test_t6_flags_e_dispositivo_nao_selecionado():
     assert c.flags
 
 
-@pytest.mark.parametrize('suffix', ['e seguintes', 'ss.', 'zebra', '2', 'alínea b'])
+@pytest.mark.parametrize('suffix', ['e seguintes', 'ss.', '2', 'alínea b'])
 def test_parse_one_audita_entrada_inteira(suffix):
     assert parse_one(f'art. 100 da Lei 6.404/1976 {suffix}').confidence == 'provavel'
 
@@ -301,12 +311,22 @@ def test_delimitadores_da_alinea_devem_formar_par(letter):
     assert parse_one(text).confidence == 'provavel'
 
 
-def test_r4_obra_sem_caminho_com_atomo_escrito():
+def test_r4_obra_sem_caminho_com_atomo_escrito(resolver_lsa):
     text = 'Lei 6.404/1976, §§ 1º e 2º'
     c = parse_one(text)
     assert c.path is None
     assert c.confidence == 'provavel'
-    assert 'dispositivo_nao_selecionado' in c.flags
+    from freoa_verifica.store.db import connect
+    from freoa_verifica.verify import verificar
+
+    conn = connect(':memory:')
+    try:
+        result = verificar(text, resolver=resolver_lsa[0], repo=conn, persistir=True)
+        assert result.identity.status != 'verified'
+        saved = json.loads(conn.execute('SELECT result_json FROM run WHERE id=?', (result.run_id,)).fetchone()[0])
+        assert saved['identity']['status'] != 'verified'
+    finally:
+        conn.close()
 
 
 ROTULOS_COM_LETRA = [
@@ -392,9 +412,12 @@ def test_r3_delimitadores_no_verificador_com_captura_real(resolver_lsa):
 
 @pytest.mark.parametrize('atom', ['\u00a7 2\u00ba', 'inciso II', 'al\u00ednea b', 'item 2'])
 @pytest.mark.parametrize('closing', [']', ')', '}'])
-def test_r2_complemento_posterior_nao_persiste_texto_do_artigo(resolver_lsa, atom, closing):
+def test_r2_complemento_posterior_nao_persiste_texto_do_artigo(resolver_lsa, atom, closing, monkeypatch):
     from freoa_verifica.store.db import connect
     from freoa_verifica.verify import verificar
+    from tests.fixture_util import guardar_data_da_captura, load_meta
+
+    guardar_data_da_captura(monkeypatch, load_meta()['planalto_lei_6404_1976']['capturado_em'])
 
     resolver, document = resolver_lsa
     text = f'art. 109 da Lei 6.404/1976 {atom}{closing}'
@@ -556,9 +579,12 @@ def test_apelido_inativo_nao_oculta_atomo_apos_prosa():
     ('art. 109, incisos II e III', 'art109'),
 ])
 @pytest.mark.parametrize('apelidos', [False, True])
-def test_r3_provavel_sem_flags_nao_confirma_nem_persiste(resolver_lsa, tail, path, apelidos):
+def test_r3_provavel_sem_flags_nao_confirma_nem_persiste(resolver_lsa, tail, path, apelidos, monkeypatch):
     from freoa_verifica.store.db import connect
     from freoa_verifica.verify import verificar
+    from tests.fixture_util import guardar_data_da_captura, load_meta
+
+    guardar_data_da_captura(monkeypatch, load_meta()['planalto_lei_6404_1976']['capturado_em'])
 
     resolver, document = resolver_lsa
     text = f'Lei 6.404/1976, {tail}'
@@ -573,6 +599,10 @@ def test_r3_provavel_sem_flags_nao_confirma_nem_persiste(resolver_lsa, tail, pat
         for persistir in (False, True):
             result = verificar(text, trecho=trecho, resolver=resolver, repo=conn,
                                persistir=persistir, apelidos_novos=apelidos)
+            if not persistir:
+                assert result.run_id is None
+                assert conn.execute('SELECT COUNT(*) FROM run').fetchone()[0] == 0
+                continue
             assert result.identity.status == 'unknown'
             assert result.identity.reason_code == 'ASSOCIACAO_REQUER_CONFERENCIA'
             assert result.text.status == 'not_assessed'
@@ -600,3 +630,132 @@ def test_r3_p3_lista_adjudicada_preserva_base_sem_ampliar_excecao():
         'arts. 3º e 4º da Lei nº 8.069/1990, inciso II',
     ]:
         assert parse_one(other).confidence == 'provavel'
+
+
+def test_r5_prosa_sem_atomo_adjudicada():
+    c = parse_one('art. 100 da Lei 6.404/1976 zebra')
+    assert (c.path, c.confidence) == ('art100', 'exata')
+
+
+@pytest.mark.parametrize('surface', ['ECA', 'CLT', 'CTN', 'Código Penal', 'CF'])
+@pytest.mark.parametrize('template', [
+    'art. 109 da Lei 6.404/1976 e {}', 'Lei 6.404/1976 e {}',
+    'art. 109 da Lei 6.404/1976, {}',
+])
+@pytest.mark.parametrize('apelidos', [False, True])
+def test_r5_n1_duas_obras(surface, template, apelidos, resolver_lsa, monkeypatch):
+    from freoa_verifica.store.db import connect
+    from freoa_verifica.verify import verificar
+    from tests.fixture_util import guardar_data_da_captura, load_meta
+
+    guardar_data_da_captura(monkeypatch, load_meta()['planalto_lei_6404_1976']['capturado_em'])
+    text = template.format(surface)
+    c = parse_one(text, apelidos_novos=apelidos)
+    assert c.confidence == 'provavel'
+    assert 'citacao_composta' in c.flags
+    conn = connect(':memory:')
+    try:
+        for persistir in (False, True):
+            result = verificar(text, trecho=resolver_lsa[1].current_text('art109'),
+                               resolver=resolver_lsa[0], repo=conn, persistir=persistir, apelidos_novos=apelidos)
+            assert result.identity.status != 'verified'
+            assert result.text.status != 'verified'
+            assert result.temporal.status != 'vigente_na_fonte'
+            if persistir:
+                saved = json.loads(conn.execute('SELECT result_json FROM run WHERE id=?', (result.run_id,)).fetchone()[0])
+                assert saved['identity']['status'] != 'verified'
+                assert saved['text']['status'] != 'verified'
+                assert saved['temporal']['status'] != 'vigente_na_fonte'
+            else:
+                assert result.run_id is None
+                assert conn.execute('SELECT COUNT(*) FROM run').fetchone()[0] == 0
+    finally:
+        conn.close()
+
+
+def alias_surfaces():
+    from freoa_verifica.aliases import ALIASES, ALIASES_NOVOS, ALIAS_SURFACES, ALIAS_SURFACES_NOVOS
+
+    lsa = parse_one('Lei 6.404/1976').work
+    return sorted({s for s, w in [*ALIASES.items(), *ALIASES_NOVOS.items(), *ALIAS_SURFACES,
+                                  *ALIAS_SURFACES_NOVOS] if w != lsa})
+
+
+@pytest.mark.parametrize('surface', alias_surfaces())
+@pytest.mark.parametrize('apelidos', [False, True])
+def test_r5_n2_varredura_das_tabelas(surface, apelidos):
+    assert len(alias_surfaces()) >= 35
+    assert parse_one('art. 109 da Lei 6.404/1976 e ' + surface, apelidos_novos=apelidos).confidence != 'exata'
+
+
+@pytest.mark.parametrize('text', [
+    'art. 1º do CPC e art. 2º do Código Penal',
+    'art. 5º da Constituição Federal, CLT, art. 7º',
+    'art. 186 do Código Civil, ECA, art. 4º',
+    'art. 4º do ECA, art. 5º do CPC',
+])
+def test_r5_n3_opt_in_sem_excecao(text):
+    c = parse_one(text, apelidos_novos=True)
+    assert c.confidence == 'provavel'
+    assert 'citacao_composta' in c.flags
+
+
+@pytest.mark.parametrize('status,expected', [('vigente_na_fonte', 'unknown'), ('revogado', 'revogado')])
+def test_r5_n4_guarda_temporal(status, expected):
+    from freoa_verifica.verify import Dimension, VerificationResult, _respeitar_confianca_da_citacao
+
+    result = VerificationResult(Dimension('verified'), Dimension('verified'), Dimension(status, 'original'),
+                                Dimension('not_assessed'), citation=parse_one('art. 100 e 101 da Lei 6.404/1976'))
+    _respeitar_confianca_da_citacao(result)
+    assert result.identity.status == 'unknown'
+    assert result.text.status == 'not_assessed'
+    assert result.temporal.status == expected
+    assert result.temporal.reason_code == ('original' if status == 'revogado' else 'ASSOCIACAO_REQUER_CONFERENCIA')
+
+
+@pytest.mark.parametrize('text', [
+    'art. 109 da Lei 6.404/1976 § 2º]',
+    'Lei 6.404/1976, artigo 100 ou 101',
+    'Lei 6.404/1976, art. 109, incisos II e III',
+    'art. 109 da Lei 6.404/1976 e ECA',
+])
+def test_r5_n5_fachada_e_recibo(text, resolver_lsa, tmp_path, monkeypatch):
+    from freoa_verifica.aliases import WorkKey
+    from freoa_verifica.service import Verifica
+    from tests.fixture_util import guardar_data_da_captura, load_fixture, load_meta
+
+    entry = load_meta()['planalto_lei_6404_1976']
+    guardar_data_da_captura(monkeypatch, entry['capturado_em'])
+    with Verifica(home=tmp_path) as svc:
+        svc.indexar_obra(source_id='planalto', work_key=WorkKey('federal', 'lei', '6404', 1976),
+                         document=resolver_lsa[1], body=load_fixture('planalto_lei_6404_1976'),
+                         url=entry['url'], fetched_at=entry['capturado_em'], work_date='1976-12-15',
+                         label='Lei 6.404/1976', content_type='text/html; charset=windows-1252')
+        result = svc.verificar_citacao(text, trecho=resolver_lsa[1].current_text('art109'))
+        saved = json.loads(svc.conn.execute('SELECT result_json FROM run WHERE id=?', (result['run_id'],)).fetchone()[0])
+        for item in (result, saved):
+            assert item['identity']['status'] == 'unknown'
+            assert item['identity']['reason_code'] == 'ASSOCIACAO_REQUER_CONFERENCIA'
+            assert item['text']['status'] == 'not_assessed'
+            assert item['temporal']['status'] == 'unknown'
+
+
+@pytest.mark.parametrize('text', [
+    'item 1 ; 2 do art. 100, I da Lei 6.404/1976',
+    'item 1 / 2 do art. 100, I da Lei 6.404/1976',
+    '1 e item 2 do art. 100, I da Lei 6.404/1976',
+    'a e b do inciso I do art. 100 da Lei 6.404/1976',
+    'A , B do inciso I do art. 100 da Lei 6.404/1976',
+    'a / b do inciso I do art. 100 da Lei 6.404/1976',
+    'a a b do inciso I do art. 100 da Lei 6.404/1976',
+])
+def test_r5_n6_antecipacao_e_continuacao(text):
+    assert parse_one(text).confidence != 'exata'
+    assert all(c.confidence != 'exata' for c in extract(text))
+
+
+def test_r5_n6_controles():
+    text = 'a alínea b do inciso I do art. 100 da Lei 6.404/1976'
+    assert parse_one(text).confidence == 'exata'
+    assert all(c.confidence == 'exata' for c in extract(text))
+    assert [(c.path, c.confidence) for c in extract('Em 2020, o art. 5º da Constituição Federal')] == [('art5', 'exata')]

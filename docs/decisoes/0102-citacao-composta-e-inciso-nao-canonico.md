@@ -177,22 +177,8 @@ grupo rebaixam, sem tolerância C2. Duas obras distintas produzem
 qualquer átomo dá `dispositivo_nao_selecionado`. Uma obra, sem átomo, com
 prosa ou símbolos permanece exata (adjudicado).
 
-C5. Todas as quatro flags estão em `FLAGS_CONFIANCA_CITACAO`, junto de
-`complemento_de_dispositivo_apos_a_norma`, emitida pela associação anterior
-à cobertura (0094). A guarda em `verify.py` impede identidade verified e texto avaliado, devolvendo
-`unknown / ASSOCIACAO_REQUER_CONFERENCIA` e `not_assessed` antes de persistir.
-Resultados já negativos são preservados.
-Na rodada 3, a guarda abrange toda citação de norma com confiança
-`provavel`, inclusive sem flags e sem apelido novo. P1 continua impedindo
-que a cobertura acrescente flags a essas associações: a ausência de flag
-não comprova que o caminho selecionado cobre o dispositivo escrito.
-A guarda roda antes do recibo SQLite e não altera decisões judiciais sem
-as flags ou o marcador de apelido já abrangidos anteriormente.
-Conclusões negativas de texto e tempo conservam estado, motivo e evidência;
-somente estados `verified` ou `not_assessed` são substituídos nessas dimensões.
-Uma norma exata por P3 também passa pela guarda se a extração da sua
-superfície emitir mais de um par obra/caminho: confirmar o primeiro não
-confirma a lista. Não há nova expressão regular nem lista de formas ruins.
+C5. Reescrito por R-G abaixo. A guarda distingue confronto bruto da
+finalização e aplica a recusa antes de gravar o recibo SQLite.
 
 C6. Nenhuma promoção nem mudança de caminho/obra exatos contra `citation.py`
 de `2b1a377d32fef9314d7b474d9ee53e5e02b10154`. Somente o gerador lê Git;
@@ -205,6 +191,7 @@ controles, T7, T9–T11, literais anteriores e corpus R15; nunca é editada à m
   por P3, `parse_one` conserva `art3`, `exata` e flags vazias somente
   para a sequência de tokens `arts.`, `3º`, `e`, `4º`, `da`,
   `Lei nº 8.069/1990`. Exige lista pura e caminho selecionado `art3`.
+  Só vale com `apelidos_novos=False` (R-F).
   A entrada inteira continua sendo examinada por C4; complemento externo
   não é dispensado. Não se estende a outras obras, artigos ou listas.
 - `tests/test_cf_adct.py::test_extrator_adct` e
@@ -220,10 +207,67 @@ controles, T7, T9–T11, literais anteriores e corpus R15; nunca é editada à m
   `art. 5º da CF/88, caput` conserva `art5`; a tolerância é restrita ao
   caput posterior sem delimitadores, após vírgula, nesse artigo da Constituição.
 - `tests/test_apelidos_de_uso_corrente.py::test_apelido_novo_nao_altera_nada_do_que_o_extrator_de_sempre_emite`:
-  na primeira passada, grupo externo de artigo associado exclusivamente a
-  um apelido inativo não altera a citação ativa. Exige um só grupo, artigo
-  explícito, sem prosa, fronteira, plural, resíduo ou nível duplicado.
-  Prosa e átomos independentes não são ocultados pelo apelido inativo.
+  somente com opt-in desligado: lado externo associado exclusivamente a
+  um apelido inativo, com um só grupo de artigo explícito, sem prosa,
+  fronteira, plural, resíduo ou nível duplicado, é ignorado inteiro;
+  apelido inativo separado da citação por PROSA ou FRONTEIRA não conta
+  como segunda obra. Esta segunda forma não dispensa átomos externos.
+
+### Rodada 5 — adjudicações do Fable de 12/12/2026
+
+R-A. `_verificar_cobertura` e `_verificar_entrada` recebem `apelidos_novos`.
+Em `parse_one`, obra é a identidade de cada token OBRA em toda a entrada,
+sem exigir contexto normativo. Resolve-se a superfície por extração de base
+da própria superfície, `_ALIAS_SURFACE_MAP`, `ALIASES` e `ALIASES_NOVOS`;
+sem resolução, usa-se a forma dobrada. Duas identidades distintas dão
+`citacao_composta`; superfícies da mesma obra não rebaixam por esta regra.
+Com opt-in ligado, não há exceção para apelidos novos: seus átomos externos
+também passam por C4. Desligado, só se aplicam as duas formas P3 descritas
+acima. Apelido sem grupo próprio ligado apenas por fracos, coordenação ou
+sinais nunca é dispensado: `Lei 6.404/1976 e CLT`, `art. 109 da Lei
+6.404/1976 e ECA` e `art. 109 da Lei 6.404/1976, CTN` são compostas nos
+dois modos. Não há outras exceções novas.
+
+R-B. O léxico aceita vírgula, ponto e vírgula, barra e coordenação como
+separadores de continuação. Número sem ordinal também é VALOR quando
+antecede, por esses separadores, rótulo abaixo de artigo (parágrafo, inciso,
+alínea, item). As letras soltas `a`, `e`, `o`, em qualquer caixa, também são
+VALOR quando antecedem outro VALOR letra pelos mesmos separadores.
+A antecipação examina somente os dois próximos tokens; custo linear,
+sem regex de formas ruins fora do léxico.
+
+R-C. Número sem ordinal, sem rótulo, fora de continuação e antecipação não
+é átomo. A adjudicação dos casos T1 sem rótulo permite obra exata sem
+caminho, mas nunca caminho exato.
+
+R-D. Prosa sem átomo não rebaixa em `extract` nem em `parse_one`, com ou
+sem caminho. `art. 100 da Lei 6.404/1976 zebra` e `zebra art. 109, inciso
+II, da Lei 6.404/1976` conservam o comportamento da base.
+
+R-E. P1 permanece: a cobertura não acrescenta flags a citação já provável.
+`Lei 6.404/1976, §§ 1º e 2º` continua sem caminho e provável; a guarda de
+finalização impede sua confirmação e gravação como verified.
+
+R-F. A lista congelada `arts. 3º e 4º da Lei nº 8.069/1990` só conserva
+`art3 / exata / []` com opt-in desligado. Ligado, fica provável com
+`citacao_composta`. A guarda do verificador recusa confirmação parcial
+nos dois modos.
+
+R-G. Disparo exige identidade verified e citação de norma. Com qualquer
+valor de `persistir`, dispara para flag de `FLAGS_CONFIANCA_CITACAO`
+(incluindo `complemento_de_dispositivo_apos_a_norma`) ou lista exata
+adjudicada: a extração da superfície emite mais de um par obra/caminho.
+Somente na finalização (`persistir=True`), também dispara para toda norma
+provável, mesmo sem flags. O regime é passado explicitamente a `_persist`,
+sem estado global mutável. Com `persistir=False`, norma provável sem flag
+de cobertura devolve o confronto bruto da main; a fachada aplica a 0016,
+com identidade unknown e confronto proposto dentro de `conferencia`.
+
+No disparo, identidade vira `unknown / ASSOCIACAO_REQUER_CONFERENCIA`.
+Texto verified ou not_assessed vira `not_assessed` com o mesmo motivo;
+conclusão negativa de texto fica. Temporal vira unknown com o mesmo motivo,
+salvo status no conjunto fechado `{unknown, unavailable, ambiguous,
+revogado}`, que preserva estado e motivo. `vigente_na_fonte` não sobrevive.
 
 ### Fica de fora
 
@@ -233,49 +277,36 @@ símbolos não perde confiança. `art. 4º-A` permanece recusado, sem promoção
 do caminho truncado. `art. 100, VIII` não confirma: a captura real o marca
 revogado, e a guarda temporal permanece intocada.
 
-Permanece conflito de asserções entre
-`test_apelidos_de_uso_corrente.py::test_padrao_desligado_e_identico_ao_da_base`
-(lista pura da Lei 8.069/1990 exata em `parse_one`) e C4/T1/testes r2/D5,
-que exigem recusa da mesma entrada. Na rodada 3 aplica-se a precedência
-P3 expressamente determinada pela task, com a exceção estreita acima.
-O teste preexistente passa; as asserções novas conflitantes são preservadas
-e permanecem vermelhas até adjudicação pelo Fable. Na rodada 2:
-`test_r2_lista_pura_nunca_confirma_apenas_primeiro`, para
-`arts. 3º e 4º da Lei nº 8.069/1990`, sem padding e sem opt-in, exige
-`provavel` e `citacao_composta`; o teste anterior exige `exata` e flags
-vazias para a mesma chamada. Não há resultado que satisfaça ambos.
-O Fable precisa autorizar a compatibilização do teste novo com P3 ou
-revisar a precedência. A forma adjudicada é uma limitação explícita de
-`parse_one`, não prova de cobertura integral dos dois artigos. O verificador
-detecta os múltiplos caminhos pela extração e não confirma nem persiste
-como verified apenas o primeiro artigo; os oito testes de recibo da lista
-continuam exigindo abstenção, sem alterar suas asserções.
+As divergências da rodada 3 foram adjudicadas por R-A a R-G. Número
+sem rótulo, fora da continuação e antecipação, pode conservar obra exata
+sem caminho (por exemplo, `100 e 101 da Lei 6.404/1976`). Prosa sem átomo
+não rebaixa. As formas P3 com opt-in desligado e o confronto bruto dentro
+de `conferencia` são limitações conhecidas do issue #67, não prova de
+cobertura integral. A suíte integral offline permanece gate do CI.
 
-Outros conflitos reproduzidos, mantidos visíveis em testes sem enfraquecer
-asserções:
+### Pendência de compatibilização com P3 no código real
 
-- T1 exige recusa de `100 e 101 da Lei 6.404/1976`: ambos os números sem
-  rótulo não são VALOR pelo léxico fechado. Exige também recusa de
-  `a até B do inciso I do art. 100 da Constituição Federal`, embora `a`
-  inicial e `até` sejam FRACOS e não haja átomo externo a B na janela.
-  Não se acrescenta regex de forma ruim para contrariar o léxico.
-- `test_r4_obra_sem_caminho_com_atomo_escrito` exige a flag de cobertura em
-  `Lei 6.404/1976, §§ 1º e 2º`, mas a associação já a entrega `provavel`
-  sem flags. P1 proíbe acrescentá-la. O conflito da asserção com P1
-  permanece, mas a guarda agora bloqueia também a norma provável sem flags.
-  A lacuna da
-  flag da 0094 foi corrigida na rodada 2: toda citação provável com
-  `complemento_de_dispositivo_apos_a_norma` passa pela guarda, sem depender
-  do nível do complemento ou do delimitador. A cobertura não acrescenta
-  flags a essas citações. A regressão
-  `test_r2_complemento_posterior_nao_persiste_texto_do_artigo` confronta o
-  texto real de art109, com quatro níveis e três fechamentos, e confere
-  identidade, texto e temporal também no recibo SQLite.
-- `test_parse_one_audita_entrada_inteira[zebra]` exige recusa de prosa
-  externa sem átomo reconhecido. C4 exige procurar átomos, não proibir prosa.
+Na aplicação da r5, constatou-se que o helper `parse_one` de
+`tests/test_apelidos_de_uso_corrente.py` liga `apelidos_novos=True` por
+padrão. Seu teste `test_apelido_novo_nao_altera_nada_do_que_o_extrator_de_sempre_emite`
+compara essa chamada com `_extract_base`, inclusive nas quatro entradas
+N3 acima. Portanto, exige a saída exata que R-A/N3 expressamente proíbem
+com opt-in ligado. Também exige preservação para o apelido separado por
+prosa e para o grupo externo de ECA referente à mesma obra formal.
+R-A só dispensa essas formas com opt-in desligado.
 
-Essas divergências impedem declarar a task aceita. A suíte vermelha não é
-atribuída ao ambiente nem apresentada como falha preexistente da main.
+A implementação mantém R-A/N3; o teste congelado permanece intacto.
+Compatibilizar sua chamada com o modo desligado ou rever a regra exige
+adjudicação do Fable. Esta constatação não é uma nova exceção P3 nem
+autoriza declarar aceita uma bateria com falhas.
+
+Há também conflito em `test_citacao_cobertura_total.py::test_t5_captura_real`:
+para `artigo 100 ; 101 da Lei 6.404/1976`, a base já emite norma provável
+sem caminho e sem flags. P1/R-E impedem acrescentar flag; R-G manda
+devolver o confronto bruto com `persistir=False`, que confirma somente
+a obra (`OBRA_OK_SEM_CAMINHO`). T5 exige identidade diferente de verified
+nessa chamada. T5 não está entre os sete ajustes autorizados, por isso
+permanece intacto e depende de adjudicação do Fable.
 
 
 ## Autoria

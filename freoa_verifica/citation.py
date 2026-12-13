@@ -1776,6 +1776,13 @@ def _lexico_cobertura(text: str) -> list[_TokenCobertura]:
         folded = ' '.join(_fold(value).lower().split())
         level, plural = _COBERTURA_ROTULOS.get(folded, ('', False))
         following = raw[i+1: i+3]
+        ahead = (len(following) == 2 and (
+            following[0].value in {',', ';', '/'}
+            or _fold(following[0].value).lower() in _COBERTURA_COORD
+        ))
+        next_level = _COBERTURA_ROTULOS.get(_fold(following[-1].value).lower(), ('', False))[0] if ahead else ''
+        ahead_number = ahead and next_level in {'par', 'inc', 'ali', 'item'}
+        ahead_letter = ahead and bool(_COBERTURA_LETRA.fullmatch(following[-1].value))
         terminal_letter = (
             not following or following[0].value in ',.;:?!)]}'
             or (len(following) == 2 and following[0].value.lower() in {'do', 'da', 'dos', 'das'}
@@ -1788,7 +1795,7 @@ def _lexico_cobertura(text: str) -> list[_TokenCobertura]:
         elif folded in _COBERTURA_SEQUENCIA:
             kind = 'sequence'
         elif _COBERTURA_NUMERO.fullmatch(value) and (
-            any(ch in value for ch in 'ºª°') or pending or continuation
+            any(ch in value for ch in 'ºª°') or pending or continuation or ahead_number
         ):
             kind = 'number'
         elif folded == 'unico' and pending == 'par':
@@ -1800,6 +1807,7 @@ def _lexico_cobertura(text: str) -> list[_TokenCobertura]:
                 or (len(value) == 1 and value.islower() and not pending and not continuation)
             ))
             or (folded in {'a', 'e', 'o'} and continuation and terminal_letter)
+            or (folded in {'a', 'e', 'o'} and ahead_letter)
         ):
             kind = 'letter'
         elif _COBERTURA_ROMANO.fullmatch(value) and (value.isupper() or pending or continuation):
@@ -1821,7 +1829,7 @@ def _lexico_cobertura(text: str) -> list[_TokenCobertura]:
         elif kind in {'number', 'unique', 'roman', 'letter'}:
             pending = ''
             continuation = True
-        elif kind not in {'coord'} and value != ',':
+        elif kind != 'coord' and value not in {',', ';', '/'}:
             pending = ''
             continuation = False
     return tokens
@@ -1916,7 +1924,7 @@ def _agrupar_cobertura(tokens: list[_TokenCobertura]) -> list[_GrupoCobertura]:
     return groups
 
 
-def _analisar_span(tokens: list[_TokenCobertura], paths: set[str | None], inteira: bool
+def _analisar_span(tokens: list[_TokenCobertura], paths: set[str | None], inteira: bool, apelidos_novos: bool = False
                    ) -> tuple[set[str], set[str], bool]:
     flags: set[str] = set()
     # P3: test_r14::test_same_norm_scope e test_r15::test_all_audit_cases.
@@ -1947,7 +1955,7 @@ def _analisar_span(tokens: list[_TokenCobertura], paths: set[str | None], inteir
         return flags, set(group.components['art']), bool(atoms)
     # P3: test_padrao_desligado_e_identico_ao_da_base. Somente a forma
     # expressamente congelada; outros artigos, obras ou complementos seguem C1.
-    if (pure and inteira and paths == {'art3'}
+    if (pure and inteira and not apelidos_novos and paths == {'art3'}
             and [t.value for t in tokens] == ['arts.', '3º', 'e', '4º', 'da', 'Lei nº 8.069/1990']):
         return flags, {'art3'}, bool(atoms)
     if group.plurals or group.coords or any(len(v) > 1 for v in group.components.values()) or len(groups) > 1:
@@ -2005,33 +2013,45 @@ def _verificar_vizinhanca(tokens: list[_TokenCobertura], lo: int, hi: int, cite:
     return flags
 
 
-def _verificar_entrada(tokens: list[_TokenCobertura], lo: int, hi: int, cite: Citation, text: str) -> set[str]:
+def _verificar_entrada(tokens: list[_TokenCobertura], lo: int, hi: int, cite: Citation,
+                       apelidos_novos: bool) -> set[str]:
     flags: set[str] = set()
-    # Siglas contextuais precisam da entrada original para identificar a obra.
-    works = {surface.work for surface in _extract_base(text) if surface.work}
-    for token in tokens:
-        folded = fold_alias(token.value)
-        if token.kind == 'work' and folded in CONTEXT_REQUIRED_ALIASES:
-            work = _ALIAS_SURFACE_MAP.get(folded) or ALIASES.get(folded)
-            if work is not None:
-                works.add(work)
-    if len(works) > 1:
-        flags.add(CITACAO_COMPOSTA)
-    outside = tokens[:lo] + tokens[hi:]
+    outside = []
+    work_tokens = list(tokens[lo:hi])
     # P3: test_apelidos_de_uso_corrente::test_apelido_novo_nao_altera_nada_do_que_o_extrator_de_sempre_emite.
-    # Uma referência a apelido ainda não habilitado não participa da primeira passada.
-    if not cite.apelido_novo:
-        outside = []
-        for side in (tokens[:lo], tokens[hi:]):
+    for side, reverse in ((tokens[:lo], True), (tokens[hi:], False)):
+        ignored_side = False
+        inactive = set()
+        if not apelidos_novos:
+            inactive = {t for t in side if t.kind == 'work'
+                        and fold_alias(t.value) in ALIASES_NOVOS
+                        and fold_alias(t.value) not in ALIASES
+                        and fold_alias(t.value) not in _ALIAS_SURFACE_MAP}
             surfaces = [t for t in side if t.kind == 'work']
             groups = _agrupar_cobertura(side)
-            inactive = (len(surfaces) == 1 and not _extract_base(surfaces[0].value)
-                        and not any(t.kind in {'prose', 'boundary'} for t in side)
-                        and len(groups) == 1 and groups[0].explicit_article
-                        and not groups[0].flags and not groups[0].plurals
-                        and all(len(v) == 1 for v in groups[0].components.values()))
-            if not inactive:
-                outside.extend(side)
+            ignored_side = (len(surfaces) == 1 and surfaces[0] in inactive
+                            and not any(t.kind in {'prose', 'boundary'} for t in side)
+                            and len(groups) == 1 and groups[0].explicit_article
+                            and not groups[0].flags and not groups[0].plurals
+                            and all(len(v) == 1 for v in groups[0].components.values()))
+        if ignored_side:
+            continue
+        outside.extend(side)
+        separated = False
+        for token in reversed(side) if reverse else side:
+            separated |= token.kind in {'prose', 'boundary'}
+            if not (separated and token in inactive):
+                work_tokens.append(token)
+    works = set()
+    for token in work_tokens:
+        if token.kind != 'work':
+            continue
+        folded = fold_alias(token.value)
+        resolved = next((c.work for c in _extract_base(token.value) if c.work), None)
+        works.add(resolved or _ALIAS_SURFACE_MAP.get(folded) or ALIASES.get(folded)
+                  or ALIASES_NOVOS.get(folded) or folded)
+    if len(works) > 1:
+        flags.add(CITACAO_COMPOSTA)
     if any(t.kind in {'label', 'number', 'unique', 'roman', 'letter', 'sequence'} for t in outside):
         if cite.path is None:
             flags.add('dispositivo_nao_selecionado')
@@ -2040,7 +2060,8 @@ def _verificar_entrada(tokens: list[_TokenCobertura], lo: int, hi: int, cite: Ci
     return flags
 
 
-def _verificar_cobertura(text: str, cites: list[Citation], *, inteira: bool = False) -> list[Citation]:
+def _verificar_cobertura(text: str, cites: list[Citation], *, inteira: bool = False,
+                         apelidos_novos: bool = False) -> list[Citation]:
     tokens = _lexico_cobertura(text)
     starts = [t.start for t in tokens]
     ends = [t.end for t in tokens]
@@ -2057,10 +2078,10 @@ def _verificar_cobertura(text: str, cites: list[Citation], *, inteira: bool = Fa
         hi = bisect_left(starts, cite.span[1])
         key = (cite.span, cite.work)
         if key not in analyses:
-            analyses[key] = _analisar_span(tokens[lo:hi], emitted[key], inteira)
+            analyses[key] = _analisar_span(tokens[lo:hi], emitted[key], inteira, apelidos_novos)
         flags = _verificar_span(analyses[key], cite)
         if inteira:
-            flags.update(_verificar_entrada(tokens, lo, hi, cite, text))
+            flags.update(_verificar_entrada(tokens, lo, hi, cite, apelidos_novos))
         else:
             neighbor_key = (key, cite.path is None, cite.path == 'art5')
             if neighbor_key not in neighborhoods:
@@ -2080,8 +2101,8 @@ def extract(texto: str, *, apelidos_novos: bool = False) -> list[Citation]:
     (`apelidos_novos=True`) só pelas fachadas de citação do usuário."""
     base = _extract_base(texto)
     if not apelidos_novos or not texto:
-        return _verificar_cobertura(texto, base)
-    return _verificar_cobertura(texto, sorted([*base, *_citacoes_por_apelido_novo(texto, base)], key=lambda c: (c.span[0], -c.span[1])))
+        return _verificar_cobertura(texto, base, apelidos_novos=apelidos_novos)
+    return _verificar_cobertura(texto, sorted([*base, *_citacoes_por_apelido_novo(texto, base)], key=lambda c: (c.span[0], -c.span[1])), apelidos_novos=apelidos_novos)
 
 
 def parse_one(texto: str, *, apelidos_novos: bool = False) -> Citation | None:
@@ -2099,14 +2120,14 @@ def parse_one(texto: str, *, apelidos_novos: bool = False) -> Citation | None:
                 c for c in extract(texto, apelidos_novos=True) if c.apelido_novo and c.confidence == "exata" and c.work == maior.work
             ]
             if len(confirmadas) == 1:
-                return _verificar_cobertura(texto, [confirmadas[0]], inteira=True)[0]
+                return _verificar_cobertura(texto, [confirmadas[0]], inteira=True, apelidos_novos=apelidos_novos)[0]
         if maior.path is None and maior.confidence == "exata" and any(c.path for c in base):
             # Escolher a referência mais longa não prova que o dispositivo das
             # demais referências foi conferido (issue #67, seção 6).
             maior.confidence = "provavel"
             maior.flags.append("dispositivo_nao_selecionado")
-        return _verificar_cobertura(texto.strip(), [maior], inteira=True)[0]
+        return _verificar_cobertura(texto.strip(), [maior], inteira=True, apelidos_novos=apelidos_novos)[0]
     if not apelidos_novos:
         return None
     novas = [c for c in extract(texto, apelidos_novos=True) if c.apelido_novo]
-    return _verificar_cobertura(texto, [max(novas, key=lambda c: c.span[1] - c.span[0])], inteira=True)[0] if novas else None
+    return _verificar_cobertura(texto, [max(novas, key=lambda c: c.span[1] - c.span[0])], inteira=True, apelidos_novos=apelidos_novos)[0] if novas else None

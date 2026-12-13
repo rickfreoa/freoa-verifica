@@ -75,7 +75,6 @@ def test_r2_lista_eca_nao_verifica_texto_so_do_primeiro(tmp_path, apelidos, padd
     "art. 137, III, C, alínea a",
     "art. 188, I, C, alínea a",
     "art. 206, I, C, alínea a",
-    "zebra art. 109, inciso II",
 ])
 @pytest.mark.parametrize("persistir", [False, True])
 def test_residuo_d5_r2_nao_confirma_com_captura_real(env, dispositivo, persistir):
@@ -108,6 +107,17 @@ def test_controle_d5_r2_confirma_dispositivo_com_captura_real(env, dispositivo):
     )
     assert result.identity.status == "verified"
     assert result.identity.reason_code == "OBRA_E_CAMINHO_OK"
+
+
+@pytest.mark.parametrize('persistir', [False, True])
+def test_r5_prosa_sem_atomo_preserva_confronto(env, persistir):
+    conn, resolver, _, _ = env
+    simple = 'art. 109, inciso II, da Lei 6.404/1976'
+    a = verificar(simple, resolver=resolver, repo=conn, persistir=persistir)
+    b = verificar('zebra ' + simple, resolver=resolver, repo=conn, persistir=persistir)
+    assert a.identity == b.identity
+    assert a.text == b.text
+    assert a.temporal == b.temporal
 
 
 @pytest.fixture
