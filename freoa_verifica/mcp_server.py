@@ -173,11 +173,12 @@ def _wrap_dispositivo_resposta(data: dict[str, Any]) -> dict[str, Any]:
     if isinstance(sit, dict) and isinstance(sit.get("texto_oficial"), str):
         out["situacao_obra"] = {**sit, "texto_oficial": _wrap_oficial(sit["texto_oficial"])}
     return out
-def create_mcp(home: str | None = None, registro: str | None = None) -> FastMCP:
+def create_mcp(home: str | None = None, registro: str | None = None, *, _options: dict | None = None) -> FastMCP:
     """Cria o servidor MCP com ferramentas espelhando a fachada (exceto sincronizar)."""
     mcp = FastMCP(
         name="freoa-verifica",
         instructions=_INSTRUCTIONS,
+        **(_options or {}),
     )
     registro = normalizar_registro(registro)  # política efetiva fixada na criação (argumento > ambiente > padrão)
 
@@ -586,7 +587,15 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--token", default=None, help="bearer (obrigatório com host não local)")
     parser.add_argument("--sem-registro", action="store_true", help="registro sem_conteudo (já é o padrão; mantida por compatibilidade)")
     parser.add_argument("--registro-completo", action="store_true", help="grava as entradas nas execuções (padrão: sem_conteudo)")
+    parser.add_argument("--zdr-config", help="HTTP OAuth somente leitura; configuração JSON local do IdP")
     args = parser.parse_args(argv)
+    if args.zdr_config:
+        if not args.http or args.registro_completo or args.token or os.environ.get("FV_MCP_TOKEN"):
+            parser.error("ZDR exige --http e OAuth, sem token estático ou registro completo")
+        from freoa_verifica.consulta_zdr import executar
+
+        executar(args.zdr_config, home=args.home, host=args.host, port=args.port)
+        return
     if args.sem_registro and args.registro_completo:
         parser.error("--sem-registro e --registro-completo são excludentes")
     run_server(http=args.http, host=args.host, port=args.port, home=args.home, token=args.token,

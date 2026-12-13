@@ -11,7 +11,7 @@ import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
-DEPLOY = ROOT / "deploy/coletor"
+DEPLOY = ROOT / "deploy/homelab"
 pytestmark = pytest.mark.repositorio
 
 

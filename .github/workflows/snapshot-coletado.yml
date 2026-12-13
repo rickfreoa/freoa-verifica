@@ -53,7 +53,7 @@ jobs:
         id: validar
         run: |
           set -euo pipefail
-          digest=$(python deploy/coletor/validar_publicacao.py entrada "$RUNNER_TEMP/validacao")
+          digest=$(python deploy/homelab/validar_publicacao.py entrada "$RUNNER_TEMP/validacao")
           [[ "$digest" =~ ^[0-9a-f]{64}$ ]]
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

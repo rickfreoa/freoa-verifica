@@ -825,6 +825,7 @@ class Verifica:
         conn.execute("PRAGMA busy_timeout=30000")
         if self._read_only:
             conn.execute("PRAGMA query_only=ON")
+            conn.execute("PRAGMA temp_store=MEMORY")
         else:
             conn.execute("PRAGMA journal_mode=WAL")
         with self._conn_lock:

@@ -1,0 +1,10 @@
+{
+  "version": "",
+  "repository": "",
+  "domain": "consulta.example.invalid",
+  "issuer": "https://identidade.example.invalid",
+  "resource": "https://consulta.example.invalid/mcp",
+  "public_key": "/etc/fvconsulta/idp-public.pem",
+  "subjects": ["SUB_TITULAR_1", "SUB_TITULAR_2"],
+  "scope": "consulta"
+}

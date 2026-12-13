@@ -1,8 +1,7 @@
-# Coletor em servidor fixo — implantação pendente
+# Coleta no home lab e publicação atestada
 
-Ubuntu 24.04 LTS, 2 vCPU, 4 GB RAM e 80–100 GB de disco. Só coleta fontes
-públicas e entrega arquivos; não oferece API, MCP remoto nem consulta. Consulta
-continua no computador do usuário por MCP stdio e snapshot integral.
+Coleta, bruto e backup ficam no home lab com IP doméstico. A consulta remota vai para ../consulta/. A pseudonimização é futura: não enviar dados pessoais à caixa de entrada nem à nuvem antes da aprovação do acervo derivado. Os timers e manifestos desta pasta preservam os comandos da tarefa 1.
+
 Requer GitHub CLI com `gh attestation verify`; a versão do APT pode não ter
 esse subcomando. Preparar uma versão compatível por canal administrativo
 aprovado antes de instalar. O preflight falha explicitamente se não houver
@@ -14,13 +13,13 @@ de ativação. Um marco depende de suíte verde e auditor sem bloqueador.
 
 ## Preparação e ordem
 
-1. Obter aprovação da proposta e resolver a questão de seleção do provedor.
+1. Obter aprovação da proposta e resolver a questão de mudança operacional de host.
    Manter um único host ativo; não testar fontes recusadas a partir de outro host.
 2. Criar dois repositórios distintos. Informar seus nomes em `PACOTE_REPO` (o
    principal público que já publica a wheel) e `CAIXA_REPO` (caixa de entrada).
    Inicializar a caixa com um commit; nenhum código da caixa será executado.
-3. No servidor dedicado, manter a sessão SSH inicial aberta e acesso de console
-   do provedor disponível. O perfil OpenSSH desta implantação usa porta 22.
+3. No home lab dedicado, manter a sessão SSH inicial aberta e acesso de console
+   do home lab disponível. O perfil OpenSSH desta implantação usa porta 22.
    A política UFW substitui regras anteriores: entrada negada, apenas OpenSSH,
    saída permitida. Não aplicar a máquina que hospede outros serviços.
 4. Copiar estes scripts/unidades de um commit revisado para diretório de root,

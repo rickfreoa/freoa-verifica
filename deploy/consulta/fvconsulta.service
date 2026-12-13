@@ -1,0 +1,33 @@
+[Unit]
+Description=FREOA consulta MCP OAuth ZDR
+After=network-online.target
+
+[Service]
+User=fvconsulta
+Group=fvconsulta
+WorkingDirectory=/srv/fvconsulta
+ExecStart=/opt/fvconsulta/venv/bin/python -B -m freoa_verifica.mcp_server --http --host 127.0.0.1 --port 8765 --home /srv/fvconsulta --zdr-config /etc/fvconsulta/oauth.json
+Environment=FV_READ_ONLY=1 FV_OFFLINE=1 FV_REGISTRO=sem_conteudo PYTHONDONTWRITEBYTECODE=1 TMPDIR=/tmp
+ProtectSystem=strict
+ReadOnlyPaths=/srv/fvconsulta
+ProtectHome=yes
+PrivateTmp=yes
+TemporaryFileSystem=/tmp:rw,nosuid,nodev,noexec /var/tmp:rw,nosuid,nodev,noexec
+InaccessiblePaths=/dev/shm /dev/mqueue
+NoNewPrivileges=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+LimitCORE=0
+UMask=0077
+StandardOutput=null
+StandardError=null
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

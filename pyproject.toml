@@ -18,7 +18,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-server = ["fastapi", "uvicorn"]
+server = ["fastapi", "uvicorn", "PyJWT[crypto]>=2.10,<3"]
 pdf-fast = ["PyMuPDF"]
 test = ["PyYAML==6.0.3", "pytest", "pytest-xdist", "fastapi", "httpx", "uvicorn"]
 
