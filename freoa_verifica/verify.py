@@ -659,10 +659,10 @@ def verificar(
             support=support,
             citation=cite,
         )
-        return _persist(repo, citacao, trecho, data, modo, result)
+        return _persist(repo, persistir, citacao, trecho, data, modo, result)
 
     if "dispositivo_invalido" in cite.flags:
-        return _persist(repo, citacao, trecho, data, modo, VerificationResult(
+        return _persist(repo, persistir, citacao, trecho, data, modo, VerificationResult(
             identity=Dimension("not_found", "formato_invalido"),
             text=Dimension("not_assessed", "SEM_DISPOSITIVO"),
             temporal=Dimension("not_assessed", "SEM_DISPOSITIVO"), support=support, citation=cite))
@@ -679,7 +679,7 @@ def verificar(
             support=support,
             citation=cite,
         )
-        return _persist(repo, citacao, trecho, data, modo, result)
+        return _persist(repo, persistir, citacao, trecho, data, modo, result)
 
     if resolved is None:
         result = VerificationResult(
@@ -689,7 +689,7 @@ def verificar(
             support=support,
             citation=cite,
         )
-        return _persist(repo, citacao, trecho, data, modo, result)
+        return _persist(repo, persistir, citacao, trecho, data, modo, result)
 
     if isinstance(resolved, list):
         if len(resolved) == 0:
@@ -700,7 +700,7 @@ def verificar(
                 support=support,
                 citation=cite,
             )
-            return _persist(repo, citacao, trecho, data, modo, result)
+            return _persist(repo, persistir, citacao, trecho, data, modo, result)
         if len(resolved) > 1:
             result = VerificationResult(
                 identity=Dimension("ambiguous", "MULTIPLAS_OBRAS"),
@@ -709,7 +709,7 @@ def verificar(
                 support=support,
                 citation=cite,
             )
-            return _persist(repo, citacao, trecho, data, modo, result)
+            return _persist(repo, persistir, citacao, trecho, data, modo, result)
         resolved = resolved[0]
 
     rw: ResolvedWork = resolved
@@ -719,19 +719,19 @@ def verificar(
     try:
         declared = validate_identity(cite.work, rw.document, requested_date(cite.raw), requested_text=cite.raw)
         if declared is None and rw.document.profile in {"planalto","cvm_docx","cvm_pdf","cvm_html","bcb_json","senado_norma"}:
-            return _persist(repo,citacao,trecho,data,modo,VerificationResult(
+            return _persist(repo, persistir,citacao,trecho,data,modo,VerificationResult(
                 identity=Dimension("unknown","IDENTIDADE_NAO_DECLARADA"),
                 text=Dimension("not_assessed","IDENTIDADE_NAO_DECLARADA"),
                 temporal=Dimension("not_assessed","IDENTIDADE_NAO_DECLARADA"),
                 support=support,citation=cite))
     except IdentityMismatch:
-        return _persist(repo, citacao, trecho, data, modo, VerificationResult(
+        return _persist(repo, persistir, citacao, trecho, data, modo, VerificationResult(
             identity=Dimension('not_found','IDENTIDADE_DIVERGENTE'),
             text=Dimension('not_assessed','IDENTIDADE_DIVERGENTE'),
             temporal=Dimension('not_assessed','IDENTIDADE_DIVERGENTE'),
             support=support,citation=cite))
     if rw.persisted_incomplete:
-        return _persist(repo, citacao, trecho, data, modo, VerificationResult(
+        return _persist(repo, persistir, citacao, trecho, data, modo, VerificationResult(
             identity=Dimension("unknown", "DADOS_PERSISTIDOS_INCOMPLETOS"),
             text=Dimension("unknown", "DADOS_PERSISTIDOS_INCOMPLETOS"),
             temporal=Dimension("unknown", "DADOS_PERSISTIDOS_INCOMPLETOS"),
@@ -749,14 +749,14 @@ def verificar(
                 evidence.trecho_oficial, evidence.span = red.text, red.span
             except (AmbiguousProvision, RevokedProvision):
                 pass
-        return _persist(repo, citacao, trecho, data, modo, VerificationResult(
+        return _persist(repo, persistir, citacao, trecho, data, modo, VerificationResult(
             identity=Dimension("unknown", "rota_nao_qualificada", [evidence]),
             text=Dimension("unknown", "rota_nao_qualificada", [evidence]),
             temporal=Dimension("unknown", "rota_nao_qualificada", [evidence]),
             support=support, citation=cite))
     path = cite.path
     if motivo := _caput_nao_representado(rw, path):
-        return _persist(repo, citacao, trecho, data, modo, VerificationResult(
+        return _persist(repo, persistir, citacao, trecho, data, modo, VerificationResult(
             identity=Dimension("unknown", motivo, [_ev_from_resolved(rw, path, None)]),
             text=Dimension("unknown", motivo),
             temporal=Dimension("unknown", motivo), support=support, citation=cite,
@@ -782,12 +782,12 @@ def verificar(
             support=support,
             citation=cite,
         )
-        return _persist(repo, citacao, trecho, data, modo, result)
+        return _persist(repo, persistir, citacao, trecho, data, modo, result)
 
     reading_codes = _reading_blockers(rw, path)
     if blocking or "IMPEDIMENTO_ANCESTRAL" in reading_codes:
         reason = blocking[0].code if blocking else "IMPEDIMENTO_ANCESTRAL"
-        return _persist(repo, citacao, trecho, data, modo, VerificationResult(
+        return _persist(repo, persistir, citacao, trecho, data, modo, VerificationResult(
             identity=Dimension("unknown", reason, [_ev_from_resolved(rw, path, None)]),
             text=Dimension("unknown", reason) if trecho is not None else Dimension("not_assessed", "SEM_TRECHO"),
             temporal=Dimension("unknown", reason), support=support, citation=cite,
@@ -808,7 +808,7 @@ def verificar(
             support=support,
             citation=cite,
         )
-        return _persist(repo, citacao, trecho, data, modo, result)
+        return _persist(repo, persistir, citacao, trecho, data, modo, result)
 
     if prov is not None:
         try:
@@ -828,7 +828,7 @@ def verificar(
                 support=support,
                 citation=cite,
             )
-            return _persist(repo, citacao, trecho, data, modo, result)
+            return _persist(repo, persistir, citacao, trecho, data, modo, result)
         except RevokedProvision:
             identity = Dimension(
                 "unknown",
@@ -859,7 +859,7 @@ def verificar(
                 support=support,
                 citation=cite,
             )
-            return _persist(repo, citacao, trecho, data, modo, result)
+            return _persist(repo, persistir, citacao, trecho, data, modo, result)
 
     # --- identity ---
     if path is None:
@@ -1037,7 +1037,7 @@ def verificar(
         citation=cite,
         correspondencia_textual=corr_textual,
     )
-    return _persist(repo, citacao, trecho, data, modo, result)
+    return _persist(repo, persistir, citacao, trecho, data, modo, result)
 
 
 def _map_temporal(temporal_res, rw: ResolvedWork, path: str | None) -> Dimension:
@@ -1103,8 +1103,36 @@ def _respeitar_confianca_do_apelido_novo(result: VerificationResult) -> None:
     result.temporal.status, result.temporal.reason_code = "unknown", "ASSOCIACAO_REQUER_CONFERENCIA"
 
 
+FLAGS_CONFIANCA_CITACAO = frozenset({
+    "citacao_composta", "inciso_nao_canonico", "dispositivo_nao_selecionado",
+    "residuo_de_dispositivo",
+    "complemento_de_dispositivo_apos_a_norma",
+})
+
+
+def _respeitar_confianca_da_citacao(result: VerificationResult, *, finalizar: bool = True) -> None:
+    """Associação provável de norma não confirma nem persiste caminho parcial."""
+    c = result.citation
+    if c is None or c.kind != "norma" or result.identity.status != "verified":
+        return
+    # P3 conserva a confiança de uma lista na API de citação, mas não prova
+    # o texto de todos os caminhos ao verificar somente o primeiro deles.
+    composta = c.kind == "norma" and c.confidence == "exata" and len({
+        (item.work, item.path) for item in extract(c.raw) if item.path is not None
+    }) > 1
+    if not (FLAGS_CONFIANCA_CITACAO.intersection(c.flags) or composta
+            or (finalizar and c.confidence == "provavel")):
+        return
+    result.identity.status, result.identity.reason_code = "unknown", "ASSOCIACAO_REQUER_CONFERENCIA"
+    if result.text.status in {"verified", "not_assessed"}:
+        result.text.status, result.text.reason_code = "not_assessed", "ASSOCIACAO_REQUER_CONFERENCIA"
+    if result.temporal.status not in {"unknown", "unavailable", "ambiguous", "revogado"}:
+        result.temporal.status, result.temporal.reason_code = "unknown", "ASSOCIACAO_REQUER_CONFERENCIA"
+
+
 def _persist(
     conn: sqlite3.Connection | None,
+    finalizar: bool,
     citacao: str,
     trecho: str | None,
     data: str | None,
@@ -1112,6 +1140,7 @@ def _persist(
     result: VerificationResult,
 ) -> VerificationResult:
     _respeitar_confianca_do_apelido_novo(result)
+    _respeitar_confianca_da_citacao(result, finalizar=finalizar)
     if conn is not None:
         result.run_id = persistir_resultado(conn, citacao, trecho, data, modo, _result_to_json(result))
     return result
