@@ -48,3 +48,24 @@ def serializar():
 
 def hash_corpus():
     return hashlib.sha256(serializar()).hexdigest()
+
+
+def semear(svc):
+    """Capturas reais LSA/RCVM usadas em test_verify; nenhuma alteração dos bytes."""
+    from freoa_verifica.aliases import WorkKey
+    from freoa_verifica.parsers.cvm_docx import parse_cvm_docx
+    from freoa_verifica.parsers.planalto import parse_planalto
+    from tests.fixture_util import load_fixture, load_meta
+
+    for nome, key, parser, data in (
+        ("planalto_lei_6404_1976", WorkKey("federal", "lei", "6404", 1976), parse_planalto, "1976-12-15"),
+        ("cvm_resol_160_consolid_docx", WorkKey("cvm", "resolucao", "160", 2022), parse_cvm_docx, "2022-07-13"),
+    ):
+        body = load_fixture(nome)
+        meta = load_meta()[nome]
+        svc.indexar_obra(
+            source_id="planalto" if key.authority == "federal" else "cvm_normas",
+            work_key=key, document=parser(body), body=body, url=meta["url"],
+            fetched_at=meta["capturado_em"], work_date=data,
+            content_type="text/html; charset=windows-1252" if key.authority == "federal" else None,
+        )
