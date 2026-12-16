@@ -471,6 +471,8 @@ def divergencias_sinteticas():
     return divergencias
 
 
+@pytest.mark.repositorio
+
 @pytest.mark.parametrize('mutacao,esperado', [
     ('nenhuma', 3), ('menos', 1), ('mais', 1), ('invertida', 1), ('verified', 1),
     ('sem_opcao', 1), ('folha_M', 1), ('indice', 1), ('vizinha', 1), ('flags', 1),
