@@ -3408,8 +3408,9 @@ class Verifica:
                         "text": {"status": "not_assessed", "reason_code": "REFERENCIA_DIVERGENTE", "evidence": []},
                         "temporal": {"status": "not_assessed", "reason_code": "REFERENCIA_DIVERGENTE", "evidence": []},
                         "support": {"status": "not_assessed", "reason_code": "SUPPORT_NOT_ASSESSED"},
-                        "proposicao": None, "run_id": None, "citation": _citation_to_dict(cite),
-                    }, cite, cite.raw, trecho, data, "literal", em_texto=True)
+                        "proposicao": None, "run_id": None, "citation": None,
+                        **({"conferencia": self._bloco_conferencia(cite)} if self._requer_conferencia(cite) else {}),
+                    }, None, cite.raw, trecho, data, "literal", em_texto=True)
                 finally:
                     _REFERENCIA_DE_TEXTO.reset(token_ref)
                 identity = verif.get("identity", {})

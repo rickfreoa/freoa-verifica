@@ -96,3 +96,54 @@ divergência é isolada e registrada. Fica para 1.4.1 o achado lateral do Fable:
 em `art. 22 da CC e art. 22 da Resolução CVM 160/2022`, uma extração toma
 `CC` como inciso romano e produz `art22.inc200`. A grafia artificial do corpus
 é preservada e não se altera o extrator para esse achado nesta task.
+
+## Adendo prevalente — t76fimf, Fable, 15/12/2026
+
+A segunda decisão superveniente substitui as condições anteriores incompatíveis.
+A entrada divergente passa pelo finalizador com `cite=None` e `citation: None`,
+exclusivamente no `except _ReferenciaDivergente`. Isso torna inertes os cinco
+pontos que dependem da obra: promoção de ano, situação cadastral, material
+histórico, aditivos LexML e cotejo de concordância. O corpo de `_finalizar`
+permanece congelado. Entre o disparo e o recibo não há resolução, consulta de
+situação nem cotejo, de nenhuma das duas obras.
+
+Identidade permanece `unknown / REFERENCIA_DIVERGENTE`; texto e temporal
+permanecem `not_assessed / REFERENCIA_DIVERGENTE`, com evidências vazias.
+Não há `capture_id` na entrada nem no recibo, nem aditivos LexML, resolução
+presumida, candidatos de dispositivo ou concordância. `parseada`, caminho,
+confiança e span conservam a leitura do extrator. O recibo continua recuperável;
+somente leitura declara `registro: {gravado: False, motivo: somente_leitura}`.
+
+Na variante provável ou com `preferir_outro_referente`, o bloco de conferência
+é construído diretamente com `_bloco_conferencia(cite)`: interpretação proposta
+do extrator, `evidencia_disponivel: null` e `confronto_proposto: null`. O motivo
+permanece nas dimensões, sem substituição por `ASSOCIACAO_REQUER_CONFERENCIA`.
+O mapeamento existente dá `requer_conferencia` à confiança provável.
+
+O diferencial contra `origin/main` admite exatamente 288 diferenças nos mesmos
+96 índices por cenário. As condições comuns são: conjunção `a/e` antes do
+artigo da RCVM 160 sem ano; caminho `artN.ali-a/e` com a letra do início do raw;
+na cabeça, `residuo_de_dispositivo` sem `so_sem_ano`, status
+`requer_conferencia`, identidade `unknown / ASSOCIACAO_REQUER_CONFERENCIA`
+e nenhuma dimensão `verified`.
+
+- M: 96 em A; só listas `flags` mudam, substituindo `so_sem_ano` pela marca
+  restritiva. Estados e demais folhas permanecem iguais.
+- N: 96 em B e 96 em C; a base tem `inexistente` e identidade
+  `not_found / DISPOSITIVO_INEXISTENTE`; a cabeça tem o estado restritivo acima.
+
+Os demais 4.660 textos por cenário não divergem; contagens de confirmação não
+mudam. A direção inversa, índice fora do conjunto, contagem maior ou menor e
+qualquer diferença não classificada são bloqueadores. O conjunto de índices
+é derivado do corpus fixo, nunca de lista manual. O mecanismo é a supressão
+de `so_sem_ano`, que impede a promoção e a negativa de alínea não escrita.
+
+Sem `--admitidas`, o comparador continua listando tudo e retorna 1 quando há
+diferenças. Com a opção, lista as mesmas diferenças e acrescenta classe M, N
+ou `nao_classificada`, imprime contagens por cenário/classe e retorna 3 apenas
+com a distribuição exata. Nunca retorna 0 com diferenças. O diferencial
+histórico continua exigindo zero e exit 0, sem a opção.
+
+Limite aceito: `a do art. N` em série única sem ano pede conferência também
+quando o autor pretendia uma alínea real sem escrever a palavra “alínea”.
+Essa recusa em excesso não autoriza ampliar o diff de `citation.py`.
