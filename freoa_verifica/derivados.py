@@ -139,6 +139,7 @@ def reindexar_fts(conn: sqlite3.Connection, divergentes: list | None = None) -> 
 
     A7: capturas marcadas `candidato_ao_vivo` nunca entram no canônico; recompõem o fts_staging
     (só para obras sem captura confirmada). Homes antigos não têm marca: contam como canônicos.
+    Cada texto vivo entra uma vez por dispositivo, como na gravação.
     """
     from freoa_verifica.store.repo import aplicar_monotonia
 
@@ -162,11 +163,16 @@ def reindexar_fts(conn: sqlite3.Connection, divergentes: list | None = None) -> 
             continue
         vistos.add((row["work_id"], cand))
         doc = document_from_dict(json.loads(row["model_json"]))
+        indexados: set[tuple[str, str, str]] = set()  # (escopo, caminho, texto) vivos deste modelo
         for prov in doc.provisions:
             rubrica = getattr(prov, "rubrica", None)
             for red in prov.redactions:
                 if red.struck:
                     continue
+                chave = (prov.scope, prov.path, red.text)
+                if chave in indexados:
+                    continue
+                indexados.add(chave)
                 if cand:
                     conn.execute("INSERT INTO fts_staging(text, work_label, path) VALUES (?,?,?)",
                                  (red.text, row["rotulo"], prov.path))
