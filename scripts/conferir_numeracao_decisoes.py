@@ -21,15 +21,6 @@ MARCA = re.compile("X{4}")
 
 # Contextos autorizados por arquivo: o trecho que casa é removido da linha; o que sobrar não pode ter a marca.
 AUTORIZADOS: dict[str, tuple[str, ...]] = {
-    # o supervisor troca na consolidação da release
-    "CHANGELOG.md": (
-        r"\(#103; decisão X{4}\)",
-        r"parte 2; decisão X{4}, item 3 da 0106",
-        r"na decisão X{4}, Parte 2\.",
-        r"parte da listagem; decisão X{4}, itens 1 a 4 da decisão nova",
-        r"Task J2\.3; decisão X{4}\)",
-        r"Task J3\.1; decisão X{4}\)",
-    ),
     # regra que manda o colaborador escrever a marca literal
     "CONTRIBUTING.md": (r"`docs/decisoes/X{4}-<tema>\.md`, com `X{4}` literal",),
     "docs/decisoes/0133-guia-de-contribuicao-externa.md": (

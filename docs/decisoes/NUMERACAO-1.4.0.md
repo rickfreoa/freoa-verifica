@@ -52,12 +52,13 @@ Localize pelo texto; as linhas se deslocam.
 - `# XXXX: última atribuição antes do recibo, após situação, identidade e D4.` (linha 3240): trocar por **0145** (coleta por concordância: o cotejo relê só o blob local e só veta). Identificação por leitura do código; o supervisor confirma.
 - Fora do escopo da regra 5, mas também com `XXXX` (vieram da task unic): `L menos S (XXXX)` e `# XXXX: a data só individualiza...` (linhas 3511 e 3557): **0151** (contagem larga da unicidade).
 
-## Linhas do `CHANGELOG.md` a trocar (supervisor)
+## `CHANGELOG.md`
 
-- Linha 10, Planalto ressalva entre parênteses (#103): **0134**.
-- Linha 14, recibos de `/api/` do STJ: **0135**.
-- Linha 22, listagem dos conjuntos pelo HTML do portal STJ: **0135**.
-- Linha 23, íntegras do STJ por época: **0127**.
-- Linha 24, STF janela de data: **0130**.
+Remissões trocadas na consolidação da 1.4.0rc1, em 17/12/2026.
+
+## Decisões novas
+
+A 0152 está reservada à recusa do STF. O colaborador externo continua a escrever a marca provisória (`CONTRIBUTING.md`);
+o mantenedor numera antes do merge, a partir da 0153, porque `tests/test_numeracao_decisoes.py` recusa arquivo sem número.
 
 `scripts/conferir_numeracao_decisoes.py` falha enquanto sobrar `XXXX` fora da lista fechada; é passo do rito de release.

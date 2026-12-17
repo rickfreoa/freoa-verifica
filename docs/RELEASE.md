@@ -4,6 +4,7 @@ Antes da publicação, execute a suíte offline contra o wheel instalado com os
 extras `test,server`, confira a versão e obtenha parecer independente sem bloqueador.
 O snapshot oficial contém somente legislação de fontes públicas (decisão 0146).
 `fv snapshot export` usa esse recorte por padrão; `--recorte completo` gera uma exportação não oficial.
+No recorte de legislação, o banco compactado dentro do pacote é sempre `.gz`.
 
 1. Atualize versão e changelog. Crie e envie a tag correspondente (por exemplo,
    `v1.0.0`) após a autorização de publicação.
@@ -41,7 +42,8 @@ Checksums provam integridade, e a origem depende do canal da release.
 
 ## Sequência de release
 
-1. Congelar código funcional e versão na integração; registrar o commit.
+1. Congelar código funcional e versão na integração; registrar o commit. `python scripts/conferir_numeracao_decisoes.py`
+   deve sair com 0; na 1.4.0, as pendências admitidas são só as de `service.py` listadas em `docs/decisoes/NUMERACAO-1.4.0.md`.
 2. Instalar a wheel local em ambiente limpo; reconstruir o acervo sobre cópia do corpus candidato.
    A bateria S4 roda em dois saltos, sempre em homes descartáveis:
    exportar o candidato com `--recorte legislacao`, instalar experimentalmente
