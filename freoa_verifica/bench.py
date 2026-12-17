@@ -21,6 +21,7 @@ class CasoResultado:
     fonte: str = "desconhecida"
     com_trecho: bool = False
     decisao_real: bool | None = None
+    recusa: str | None = None
 
     def as_dict(self) -> dict[str, Any]:
         d: dict[str, Any] = {
@@ -33,6 +34,8 @@ class CasoResultado:
             "fonte": self.fonte,
             "resultado": self.raw,
         }
+        if self.recusa is not None:
+            d["recusa"] = self.recusa
         if self.decisao_real is not None:
             d["decisao_real"] = self.decisao_real
         if self.gold_suspeito:
@@ -66,6 +69,23 @@ def _dim(res: dict[str, Any], nome: str) -> str | None:
     return None
 
 
+def _recusa(res: Any, *, texto: bool) -> str | None:
+    """Rótulo da recusa de topo da fachada (resposta sem as dimensões esperadas); None se houve apuração."""
+    if not isinstance(res, dict):
+        return "resposta_sem_dimensoes"
+    if texto:
+        apurou = isinstance(res.get("citacoes"), list)
+    else:
+        ident = res.get("identity")
+        apurou = isinstance(ident, dict) and isinstance(ident.get("status"), str)
+    if apurou:
+        return None
+    for k in ("motivo", "reason_code", "status"):
+        if isinstance(res.get(k), str) and res[k]:
+            return res[k]
+    return "resposta_sem_dimensoes"
+
+
 def run_bench(svc: Any, gold_path: str | Path) -> dict[str, Any]:
     """Executa benchmark e devolve relatório estruturado."""
     path = Path(gold_path)
@@ -88,6 +108,14 @@ def run_bench(svc: Any, gold_path: str | Path) -> dict[str, Any]:
         if tipo in {"decisao", "decisao_falsa"}:
             texto = caso.get("texto") or citacao
             res = svc.verificar_texto(texto)
+            recusa = _recusa(res, texto=True)
+            if recusa:
+                resultados.append(CasoResultado(
+                    id=cid, tipo="decisao", ok=False, detalhe=f"recusa={recusa}",
+                    raw=res if isinstance(res, dict) else {"resposta": res},
+                    fonte=caso.get("fonte") or caso.get("tribunal") or "desconhecida",
+                    decisao_real=tipo != "decisao_falsa" and bool(caso.get("decisao_real", True)), recusa=recusa))
+                continue
             # decisão real vs falsa: olhar status das citações de decisão
             real = tipo != "decisao_falsa" and bool(caso.get("decisao_real", True))
             statuses = [c.get("status") for c in res.get("citacoes") or [] if (c.get("parseada") or {}).get("decision")]
@@ -111,6 +139,13 @@ def run_bench(svc: Any, gold_path: str | Path) -> dict[str, Any]:
 
         # positivo / mutante
         res = svc.verificar_citacao(citacao, trecho=trecho, **({"data": caso["data"]} if caso.get("data") else {}))
+        recusa = _recusa(res, texto=False)
+        if recusa:
+            resultados.append(CasoResultado(
+                id=cid, tipo=tipo, ok=False, detalhe=f"recusa={recusa}",
+                raw=res if isinstance(res, dict) else {"resposta": res},
+                fonte=caso.get("fonte") or "desconhecida", com_trecho=trecho is not None, recusa=recusa))
+            continue
         identity = _dim(res, "identity")
         text = _dim(res, "text")
         temporal = _dim(res, "temporal")
@@ -195,9 +230,9 @@ def _agregar(resultados: list[CasoResultado], *, caminho: str) -> dict[str, Any]
     indisponivel: dict[str, int] = {}
     for r in resultados:
         unavailable = r.identity == "unavailable" or r.text == "unavailable"
-        if r.tipo == "decisao":
+        if r.tipo == "decisao" and not r.recusa:
             unavailable = any(c.get("status") == "indisponivel" for c in r.raw.get("citacoes", []))
-        if unavailable:
+        if unavailable or r.recusa:
             indisponivel[r.fonte] = indisponivel.get(r.fonte, 0) + 1
 
     gold_suspeitos = [r.as_dict() for r in resultados if r.gold_suspeito]
@@ -231,6 +266,7 @@ def _agregar(resultados: list[CasoResultado], *, caminho: str) -> dict[str, Any]
                            "acertos": sum(r.ok and r.decisao_real is False for r in decisoes)},
             },
             "indisponibilidade_por_fonte": indisponivel,
+            "recusas_da_fachada": sum(1 for r in resultados if r.recusa),
         },
         "gold_suspeitos": gold_suspeitos,
         "casos": [r.as_dict() for r in resultados],
@@ -239,6 +275,11 @@ def _agregar(resultados: list[CasoResultado], *, caminho: str) -> dict[str, Any]
 
 
 def markdown_table(relatorio: dict[str, Any]) -> str:
+    if relatorio.get("status") != "ok":
+        return "\n".join([
+            "# Benchmark FREOA Verifica", "",
+            f"Não concluído: status `{relatorio.get('status')}`, motivo `{relatorio.get('motivo')}`, "
+            f"caminho `{relatorio.get('caminho')}`.", ""])
     m = relatorio.get("metricas") or {}
     pos = m.get("positivos") or {}
     mut = m.get("mutantes") or {}
@@ -256,6 +297,7 @@ def markdown_table(relatorio: dict[str, Any]) -> str:
         f"| Mutantes (n) | {mut.get('total')} |",
         f"| Falsos text=verified | {mut.get('falsos_verified')} |",
         f"| Decisões acurácia | {dec.get('acuracia')} |",
+        f"| Recusas da fachada | {m.get('recusas_da_fachada', 0)} |",
         f"| Gold suspeitos | {len(relatorio.get('gold_suspeitos') or [])} |",
         "",
     ]
