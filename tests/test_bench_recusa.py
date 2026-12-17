@@ -18,6 +18,24 @@ def _gold(path, casos):
     return path
 
 
+class _Gravador:
+    """Delega à fachada real e guarda cada resposta recebida pelo bench, na ordem."""
+
+    def __init__(self, svc):
+        self.svc = svc
+        self.respostas = []
+
+    def verificar_citacao(self, *a, **k):
+        r = self.svc.verificar_citacao(*a, **k)
+        self.respostas.append(r)
+        return r
+
+    def verificar_texto(self, *a, **k):
+        r = self.svc.verificar_texto(*a, **k)
+        self.respostas.append(r)
+        return r
+
+
 def test_fachada_com_derivados_rebaixados_nao_pontua(tmp_path, monkeypatch):
     monkeypatch.setenv("FV_OFFLINE", "1")
     with Verifica(tmp_path / "home") as svc:
@@ -36,8 +54,12 @@ def test_fachada_com_derivados_rebaixados_nao_pontua(tmp_path, monkeypatch):
             {"id": "d1", "tipo": "decisao", "texto": CIT, "fonte": "sintetica"},
             {"id": "d2", "tipo": "decisao_falsa", "texto": "acórdão inventado STJ-ZZ-1/2099", "fonte": "sintetica"},
         ]
-        rel = run_bench(svc, _gold(tmp_path / "g.jsonl", casos))
+        gravador = _Gravador(svc)
+        rel = run_bench(gravador, _gold(tmp_path / "g.jsonl", casos))
     n = len(casos)
+    assert len(gravador.respostas) == n
+    for c, bruta in zip(rel["casos"], gravador.respostas):  # bruto intacto, íntegro, citação e decisão
+        assert c["resultado"] == bruta and bruta.get("motivo") == "ACERVO_DESATUALIZADO"
     assert rel["status"] == "ok"
     assert all(c["ok"] is False for c in rel["casos"]), rel["casos"]
     assert rel["metricas"]["mutantes"]["casos_ok"] == 0
@@ -89,6 +111,7 @@ def test_stub_resposta_sem_dimensoes_e_recusa(tmp_path, resp, rotulo, caso):
     rel = run_bench(_Svc(resp), p)
     c = rel["casos"][0]
     assert c["ok"] is False and c["recusa"] == rotulo
+    assert c["resultado"] == resp
     assert rel["metricas"]["recusas_da_fachada"] == 1
     assert rel["metricas"]["mutantes"]["casos_ok"] == 0
 
