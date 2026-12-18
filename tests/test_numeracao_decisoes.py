@@ -26,7 +26,7 @@ CITACOES_FICTICIAS = {
 
 # Até o sufixo `.md`, sem restringir caracteres de nomes ou componentes do caminho.
 # A quebra de linha e a crase delimitam a citação; `<...>` marca modelo.
-CITADO = re.compile(r"docs[/\\]decisoes[/\\]([^\r\n`]*?\.md)")
+CITADO = re.compile(r"docs[/\\]decisoes[/\\]([^\r\n`]*?\.md(?:[^\s`]*\.md)*)")
 MODELO = re.compile(rf"^({MARCA}|\d{{4}}|NNNN)-<[a-z\-]+>\.md$")
 
 
@@ -77,6 +77,8 @@ def test_caminhos_de_decisao_citados_existem():
         PREFIXO + "0113.md",  # sem hífen
         PREFIXO.replace("/", "\\") + "0999-barra-invertida.md",
         PREFIXO + "<tema>.md",  # modelo fora do formato permitido
+        PREFIXO + "0113-indice-federal.md-inexistente.md",  # prefixo é decisão existente
+        PREFIXO + "0113-indice-federal.md/0999-inexistente.md",
     ],
 )
 def test_reconhecedor_de_citacao_pega_a_forma(citacao):
