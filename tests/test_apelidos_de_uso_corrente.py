@@ -173,12 +173,32 @@ def test_apelido_novo_nao_muda_a_referencia_formal_da_base(texto):
 
 
 def test_entrada_patologica_nao_tem_retrocesso_combinatorio():
+    """Crescimento, não relógio: por família de entrada, o custo da entrada inteira contra o de quatro cópias dela a um quarto do
+    tamanho (mesma soma de trabalho se linear). Cada família é medida sozinha: somadas, uma família barata diluiria a razão de
+    outra com custo quadrático (falso verde observado na auditoria). Tempo de CPU do processo, mínimo de 5 medidas: a lentidão do
+    executor não decide. Linear: razão ~1 a 1,5; quadrático (mutação em memória, número com antevisão por casa): ~4."""
     import time
 
-    t0 = time.perf_counter()
-    for texto in ["art. 4º, " + "I, " * 4000 + "do ECA", "art. 4º do " + "Estatuto " * 5000, "ECA, " + "art. 4º, " * 3000, "art. " + "4" * 20000 + " do ECA"]:
-        extract(texto)
-    assert time.perf_counter() - t0 < 5
+    familias = {
+        "incisos": lambda f: "art. 4º, " + "I, " * int(4000 * f) + "do ECA",
+        "estatuto": lambda f: "art. 4º do " + "Estatuto " * int(5000 * f),
+        "artigos": lambda f: "ECA, " + "art. 4º, " * int(3000 * f),
+        "digitos": lambda f: "art. " + "4" * int(20000 * f) + " do ECA",
+    }
+
+    def custo(texto, copias):
+        melhor = float("inf")
+        for _ in range(5):
+            t0 = time.process_time()
+            for _ in range(copias):
+                extract(texto)
+            melhor = min(melhor, time.process_time() - t0)
+        return melhor
+
+    for nome, monta in familias.items():
+        inteira, quarto = custo(monta(1), 1), custo(monta(0.25), 4)
+        # o piso de 50 ms evita razão instável de medida de poucos ticks
+        assert inteira < 2.5 * max(quarto, 0.05), (nome, inteira, quarto)
 
 
 @pytest.mark.parametrize("texto", [

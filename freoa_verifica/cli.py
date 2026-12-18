@@ -608,8 +608,9 @@ def main(argv: list[str] | None = None) -> None:
             from freoa_verifica.bench import markdown_table
 
             data = svc.bench(args.gold)
+            codigo = 0 if data.get("status") == "ok" else 1
             saida = getattr(args, "saida", None)
-            if saida:
+            if saida and codigo == 0:
                 out = Path(saida)
                 out.mkdir(parents=True, exist_ok=True)
                 (out / "bench-report.json").write_text(
@@ -621,9 +622,10 @@ def main(argv: list[str] | None = None) -> None:
                 )
                 data = {**data, "relatorios": {"json": str(out / "bench-report.json"), "md": str(out / "bench-report.md")}}
             if as_json:
-                raise SystemExit(_print_result(data, as_json=True))
-            _safe_print(markdown_table(data))
-            raise SystemExit(0 if data.get("status") == "ok" else 1)
+                _print_result(data, as_json=True)
+            else:
+                _safe_print(markdown_table(data))
+            raise SystemExit(codigo)
 
         if args.cmd == "doctor":
             data = svc.doctor(offline=args.offline)

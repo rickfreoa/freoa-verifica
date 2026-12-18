@@ -734,13 +734,26 @@ def test_funcoes_portadas_chamadas_direto_mantem_o_comportamento_do_ramo():
 
 
 def test_seq_que_colide_no_hash_nao_custa_tempo_quadratico():
+    """Crescimento, não relógio: o custo de 30.000 itens contra o de quatro cópias de 7.500 (mesma soma de trabalho se linear).
+    Tempo de CPU do processo, mínimo de 3 medidas: a lentidão do executor não decide. Linear: razão ~1 a 1,5; sem a pré-checagem
+    do seq (mutação em memória): ~4 ou mais."""
     import time
     primo = 2**61 - 1  # o hash de um int é o resto por este primo: todos os k*primo colidem
-    itens = [_item_2223(k * primo) for k in range(30000)]
-    md = _json(itens)
-    t0 = time.perf_counter()
+    md = _json([_item_2223(k * primo) for k in range(30000)])
+    md_quarto = _json([_item_2223(k * primo) for k in range(7500)])
+
+    def custo(corpo, copias):
+        melhor = float("inf")
+        for _ in range(3):
+            t0 = time.process_time()
+            for _ in range(copias):
+                ler_pacote(corpo, zip_manual({}))
+            melhor = min(melhor, time.process_time() - t0)
+        return melhor
+
+    inteiro, quarto = custo(md, 1), custo(md_quarto, 4)
+    assert inteiro < 2.5 * max(quarto, 0.05), (inteiro, quarto)
     pac = ler_pacote(md, zip_manual({}))
-    assert time.perf_counter() - t0 < 3  # sem a pré-checagem do seq: ~8 s (medido uma vez, removendo-a)
     assert [i.seq for i in pac.itens] == ["0"]  # k = 0 é um seq válido; os outros 29.999 saem por seq_invalido
     assert [r.motivo for r in pac.recusas] == ["seq_invalido"] * 29999
 
