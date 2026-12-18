@@ -1,6 +1,6 @@
 # Histórico de versões
 
-## Não lançado
+## 1.4.0rc1 - 18/12/2026
 
 - **Número CNJ com dígito verificador 98 deixa de ser recusado.** `validate_cnj_dv` trocava por 01 o dígito 98, resultado da fórmula do Anexo VIII da Resolução CNJ 65/2008 (`98 - (N módulo 97)`) quando o resto é zero; o teste repetia a troca. Números válidos com dígito 98 saíam com `cnj_dv_invalido` na extração e `CNJ_DIGITO_VERIFICADOR_INVALIDO` na busca por número, e o mesmo número com 01, inválido, era aceito. Sem mudança de `DERIVED_VERSION`; recibos e registros já gravados conservam a conclusão da época: refazer a verificação dos números com dígito 98 e dos que traziam 01, aceito antes e recusado agora quando a fórmula dá 98.
 - **`obter_registro` com `run_id` não codificável em UTF-8 responde registro inválido (#160).** Substituto Unicode isolado (como `U+D800`) chegava sem conferência à consulta SQL e levantava `UnicodeEncodeError`. Agora a função confere a codificação antes de qualquer consulta e responde pelo caminho de registro inválido (`integridade.motivo = IDENTIFICADOR_NAO_CODIFICAVEL`); o `run_id` da resposta é `ascii(run_id)`, nunca o valor bruto.
