@@ -583,12 +583,24 @@ def test_0098_falha_real_interrompe_sem_reter(rota0098, motivo, interrompido):
 
 def test_0098_decreto_sem_regra_nao_usa_url_indice(rota0098):
     svc, browser = rota0098
-    semear0098(svc, "11129", "decreto", 2022, "2022-07-11")
+    # 9.3a acrescenta regra desde 2019; antes disso continua sem rota.
+    semear0098(svc, "9580", "decreto", 2018, "2018-11-22")
     r = executar0098(svc)
     assert (r.capturados, r.retidos, r.interrompido) == (0, 1, None)
     assert r.retencoes[0]["motivo"] == "sem_rota"
     assert marcas(svc) == 0
     browser.assert_not_called()
+
+
+def test_0098_decreto_com_regra_nao_usa_indice_nem_aceita_outra_norma(rota0098):
+    svc, browser = rota0098
+    semear0098(svc, "11129", "decreto", 2022, "2022-07-11")
+    r = executar0098(svc)
+    assert (r.capturados, r.retidos, r.interrompido) == (0, 1, None)
+    assert r.retencoes[0]["motivo"] == "identidade_do_item_divergente"
+    assert marcas(svc) == 0
+    browser.assert_called_once_with(
+        "https://www.planalto.gov.br/ccivil_03/_ato2019-2022/2022/decreto/d11129.htm", home=svc.home)
 
 
 @pytest.mark.parametrize("host", ["outro.invalid", "portaldalegislacao.presidencia.gov.br"])

@@ -543,6 +543,8 @@ def capturar_navegador(url: str, *, home: Path | None = None) -> Response:
         return executar(url, home=home)
     except (RecusaSessao, TransportError, OSError, ValueError) as exc:
         motivo = str(exc) if isinstance(exc, RecusaSessao) else type(exc).__name__
+        if motivo in {"HTTP_404", "HTTP_410", "HTTP_403", "HTTP_429"}:
+            motivo = motivo.lower()
         if not re.fullmatch(r"[A-Za-z0-9_]{1,96}", motivo):
             motivo = "RESPOSTA_NAVEGADOR_INESPERADA"
         categoria = "ambiental_desafio" if motivo == "DESAFIO_NAVEGADOR" else "resposta_inesperada"
