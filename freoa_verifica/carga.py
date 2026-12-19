@@ -8,6 +8,7 @@ import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
 from urllib.parse import urlsplit
 
 from freoa_verifica import indice_federal
@@ -16,6 +17,7 @@ from freoa_verifica.connectors.base import Unavailable, sob_guarda
 from freoa_verifica.identity import IdentityMismatch, validate_identity
 from freoa_verifica.parsers.model import document_from_dict
 from freoa_verifica.politica_captura import exigir_planalto_0098
+from freoa_verifica.service import Verifica
 from freoa_verifica.store import blobs, repo
 from freoa_verifica.verify import SourceAmbiguous, SourceUnavailable
 
@@ -65,6 +67,24 @@ def _home(conn):
     return Path(arquivo).parent
 
 
+class _LeituraCarga(Verifica):
+    """Visão local da conexão existente, sem abrir home, reparar ou fechar conexão.
+
+    Reutiliza integralmente a seleção de _rebuild_from_db. O modo somente
+    leitura impede o reparo de anos; a carga não altera o acervo ao conferi-lo.
+    """
+
+    def __init__(self, conn, home):
+        self._conn_carga = conn
+        self.home = home
+        self._read_only = True
+        self._local = SimpleNamespace(validadas_camara=None)
+
+    @property
+    def conn(self):
+        return self._conn_carga
+
+
 def _conferir(conn, home, item, capture_id):
     """Confere recibo, bytes, modelo e vínculo persistidos; nada vem do resultado vivo."""
     cap = repo.get_capture(conn, capture_id) if capture_id else None
@@ -85,25 +105,38 @@ def _conferir(conn, home, item, capture_id):
     if (not work or (work["authority"], work["kind"], work["number"], work["year"]) !=
             (chave.authority, chave.kind, chave.number, chave.year)):
         return "identidade_do_item_divergente"
-    if not 200 <= cap["status"] < 300 or not cap["fetched_at"]:
+    if cap["status"] != 200 or not cap["fetched_at"]:
         return "captura_nao_autentica"
+    if cap["modalidade_acesso"] != "navegador_automatizado" or cap["procedencia"] == "snapshot":
+        return "captura_legada"
     try:
-        if cap["modalidade_acesso"] == "navegador_automatizado":
-            repo.conferir_recibo_navegador(cap)
+        repo.conferir_recibo_navegador(cap)
+    except (ValueError, TypeError, KeyError, Unavailable):
+        return "captura_legada"
+    if any(urlsplit(cap[c]).path.lower().endswith(("compilado.htm", "compilada.htm"))
+           for c in ("url", "final_url")):
+        return "pagina_compilada"
+    try:
         blobs.authenticate_blob(cap["sha256"], home=home)
         doc = document_from_dict(json.loads(pd["model_json"]))
         if validate_identity(chave, doc, item.data or None) != chave:
             return "identidade_do_item_divergente"
-        if _constitucional(item) and item.numero == "ADCT":
-            cabecalho = "ATO DAS DISPOSIÇÕES CONSTITUCIONAIS TRANSITÓRIAS"
-            if not any(p.path.startswith("adct/") and p.scope == "adct" and cabecalho in p.headings
-                       and any(r.text.strip() for r in p.redactions) for p in doc.provisions):
-                return "adct_ausente_na_captura"
     except (ValueError, TypeError, KeyError, OSError, blobs.BlobCorruption):
         return "captura_nao_autentica"
     _, perdas, _ = repo.avaliar_monotonia(conn, work["id"])
     if any(p["capture_id"] == capture_id for p in perdas):
         return "captura_nao_canonica"
+    try:
+        servida = _LeituraCarga(conn, home)._rebuild_from_db(chave, _exact=True)
+    except (SourceUnavailable, IdentityMismatch, ValueError, TypeError, KeyError):
+        return "captura_nao_servida"
+    if not servida or isinstance(servida, list) or servida.capture_id != capture_id or servida.persisted_incomplete:
+        return "captura_nao_servida"
+    if _constitucional(item) and item.numero == "ADCT":
+        cabecalho = "ATO DAS DISPOSIÇÕES CONSTITUCIONAIS TRANSITÓRIAS"
+        if not any(p.path.startswith("adct/") and p.scope == "adct" and cabecalho in p.headings
+                   and any(r.text.strip() for r in p.redactions) for p in doc.provisions):
+            return "adct_ausente_na_captura"
     return None
 
 
@@ -125,16 +158,42 @@ def cobertura(conn):
     indice_federal._nucleo()  # valida o contrato do arquivo, incluindo identidades pendentes
     itens = _itens(conn)
     home = _home(conn)
-    validos = {i.urn for i in itens if i.capture_id and i.capturado_em
-               and _conferir(conn, home, i, i.capture_id) is None}
-    nucleo = sum(any(i.urn in validos and _pertence(i, e) for i in itens)
-                 for e in entradas if isinstance(e, str) or not e["conferir"])
+    motivos = {i.urn: _conferir(conn, home, i, i.capture_id) for i in itens if i.capture_id}
+    validos = {i.urn for i in itens if i.capture_id and i.capturado_em and motivos[i.urn] is None}
+    detalhes = []
+    for entrada in entradas:
+        candidatos = [i for i in itens if _pertence(i, entrada)]
+        item = next((i for i in candidatos if i.urn in validos), candidatos[0] if candidatos else None)
+        cap = repo.get_capture(conn, item.capture_id) if item and item.capture_id else None
+        estado = "pendente"
+        if item:
+            retida = conn.execute("SELECT motivo FROM carga_retencao WHERE urn=?", (item.urn,)).fetchone()
+            estado = motivos.get(item.urn) or ("ok" if item.urn in validos else
+                                              retida[0] if retida else "pendente")
+        if isinstance(entrada, dict) and entrada["conferir"]:
+            estado = "pendente"
+        detalhe = {"rotulo": entrada if isinstance(entrada, str) else entrada["rotulo"], "estado": estado,
+                   "capture_id": item.capture_id if item else None,
+                   **{c: cap[c] if cap else None for c in ("url", "fetched_at", "sha256", "modalidade_acesso")},
+                   "dispositivos": 0, "com_redacao_anterior": 0}
+        if cap:
+            pd = repo.get_parsed_document(conn, cap["id"])
+            try:
+                doc = document_from_dict(json.loads(pd["model_json"]))
+                provisions = [p for p in doc.provisions if not _constitucional(item) or
+                              (p.scope == "adct") == (item.numero == "ADCT")]
+                detalhe["dispositivos"] = len(provisions)
+                detalhe["com_redacao_anterior"] = sum(len(p.redactions) >= 2 for p in provisions)
+            except (ValueError, TypeError, KeyError):
+                pass  # Estado já recusado; modelo ilegível não fornece contagens.
+        detalhes.append(detalhe)
+    nucleo = sum(d["estado"] == "ok" for d in detalhes)
     leis = [i for i in itens if 1 <= i.prioridade <= 4]
     total_leis = len(leis)
     capturados_leis = sum(i.urn in validos for i in leis)
     return {
         "nucleo": {"capturados": nucleo, "total": len(entradas),
-                   "fracao": nucleo / len(entradas) if entradas else None},
+                   "fracao": nucleo / len(entradas) if entradas else None, "itens": detalhes},
         "carga2": ({"capturados": capturados_leis, "total": total_leis,
                     "fracao": capturados_leis / total_leis} if total_leis else
                    {"status": "indisponivel", "motivo": "universo_nao_enumerado"}),
@@ -170,6 +229,7 @@ _FALHAS = {
     "http_404": (404, False, None),
     "http_410": (410, False, None),
     "IDENTIDADE_NAO_DECLARADA": (200, False, None),
+    "pagina_base_sem_candidata": (200, False, None),
     "DESAFIO_NAVEGADOR": (None, True, "disjuntor"),
     "NAVEGADOR_INDISPONIVEL": (None, False, "navegador_indisponivel"),
     "NAVEGADOR_INSTALADO_AUSENTE": (None, False, "navegador_indisponivel"),
@@ -216,11 +276,12 @@ def carregar(svc, conn, orcamento, fase, ate=None, *, limite=None, dormir=time.s
             (chave.kind, chave.number, chave.year),
         ).fetchall()
         for cap in caps:
-            if _conferir(conn, svc.home, item, cap[0]) is None:
+            falha = _conferir(conn, svc.home, item, cap[0])
+            if falha is None:
                 capturados += _marcar(conn, item, cap[0])
                 recuperados.add(item.urn)
                 break
-            if _conferir(conn, svc.home, item, cap[0]) == "adct_ausente_na_captura":
+            if falha == "adct_ausente_na_captura":
                 _reter(conn, item, "adct_ausente_na_captura", agora)
                 recuperados.add(item.urn)
                 break
@@ -271,7 +332,9 @@ def carregar(svc, conn, orcamento, fase, ate=None, *, limite=None, dormir=time.s
             status, desafio, interrompido = _falha(exc)
             motivo = exc.reason
             if interrompido is None:
-                retencao = ("identidade_nao_declarada" if status == 200 else "ausente_na_fonte")
+                retencao = ({"IDENTIDADE_NAO_DECLARADA": "identidade_nao_declarada",
+                             "pagina_base_sem_candidata": "pagina_base_sem_candidata"}.get(
+                                 exc.reason.removeprefix("planalto:"), "ausente_na_fonte"))
         finally:
             orcamento.registrar(status, desafio)
         if conn.in_transaction:
