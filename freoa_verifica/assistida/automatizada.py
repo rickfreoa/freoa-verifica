@@ -1258,6 +1258,10 @@ class AdaptadorNavegador(AdaptadorCDP):
                 motivo = (f"HTTP_{status}" if status in {404, 410, 403, 429}
                           and url == self.url_navegacao and urlsplit(url).path != "/robots.txt"
                           else "STATUS_NAVEGADOR_RECUSADO")
+                if status in {403, 429} and url == self.url_navegacao and urlsplit(url).path == "/robots.txt":
+                    # Preservar a recusa administrativa para a guarda sem
+                    # confundi-la com o status do documento solicitado.
+                    motivo = f"ROBOTS_HTTP_{status}"
         return super()._recusar(url, codigo, motivo)
 
     def _evento_validado(self, curso, metodo, dados):

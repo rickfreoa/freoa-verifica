@@ -315,3 +315,48 @@ def test_duas_tentativas_com_transporte_robots_e_taxa(con, monkeypatch, segunda)
     assert all(depois[1] - antes[1] >= 2 for antes, depois in zip(pedidos, pedidos[1:]))
     if segunda == "permitida":
         assert documentos[1][1] - documentos[0][1] >= 4
+
+
+@pytest.mark.parametrize("status", [403, 429])
+@pytest.mark.parametrize("operacao", ["health", "fetch_sucessivos"])
+@pytest.mark.parametrize("desafio", [False, True])
+def test_recusa_robots_bloqueia_operacao(con, monkeypatch, status, operacao, desafio):
+    """Eventos sintéticos; adaptador, transporte e guarda reais, sem rede."""
+    from freoa_verifica.connectors.guarda import da_chamada
+
+    chamadas = []
+    motivo = "DESAFIO_NAVEGADOR" if desafio else "STATUS_NAVEGADOR_RECUSADO"
+    categoria = "ambiental_desafio" if desafio else "recusa_identificado"
+
+    def executar(url, **kw):
+        chamadas.append(url)
+        ad = adapter()
+        robots = "https://www.planalto.gov.br/robots.txt"
+        try:
+            ad.perfil = n.perfil_para(robots)
+            ad.sessao.perfil = ad.perfil.porta
+            ad.abrir_navegacao(robots, "cdp")
+            request(ad, url=robots)
+            entregar(ad, status=status,
+                     body=b"captcha g-recaptcha" if desafio else b"Indisponivel",
+                     headers={"Content-Type": "text/plain; charset=utf-8"})
+            assert all(c.admitida is None for c in ad.pedidos.values())
+            return ad.resultado()
+        finally:
+            ad.descartar()
+
+    monkeypatch.setattr(n, "executar", executar)
+    with da_chamada() as guarda:
+        if operacao == "health":
+            report = con.health()
+            assert len(report.probes) == 3
+            assert all(probe.status == "unavailable" for probe in report.probes)
+            assert all(probe.detail == motivo for probe in report.probes)
+        else:
+            for chave in ["LEI:6404:1976", "CF:1988", "DECRETO:11129:2022"]:
+                with pytest.raises(Unavailable, match=f"^{motivo}$"):
+                    con.fetch(con.resolve(chave))
+        assert chamadas == ["https://www.planalto.gov.br/ccivil_03/leis/l6404consol.htm"]
+        assert set(guarda.bloqueios) == {"www.planalto.gov.br"}
+        assert guarda.bloqueios["www.planalto.gov.br"].categoria == categoria
+        assert guarda.requisicoes == 1

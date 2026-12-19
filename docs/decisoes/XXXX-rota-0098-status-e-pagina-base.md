@@ -13,6 +13,11 @@ Na rota 0098, a resposta observada e conferida pela sessão fornece o status.
 A exceção administrativa já existente para robots.txt ausente permanece.
 Os outros status recusados de robots.txt não se tornam ausência do documento
 nem autorizam avançar para outra candidata.
+Em particular, 403/429 observados em robots.txt preservam o motivo público
+`STATUS_NAVEGADOR_RECUSADO`, mas recebem `recusa_identificado` no transporte
+e bloqueiam o host pelo restante da operação. O adaptador transmite essa
+distinção por códigos internos `ROBOTS_HTTP_403` e `ROBOTS_HTTP_429`, derivados
+somente da resposta conferida. Desafio detectado continua prevalecendo.
 Redirecionamentos são recusados na pausa CDP, sem leitura de corpo ou seguimento.
 Falhas de integridade, correlação ou metadados conservam suas recusas próprias.
 
