@@ -1,4 +1,4 @@
-# XXXX — Núcleo com histórico e captura servida
+# 0155 — Núcleo com histórico e captura servida
 
 Data: 2026-12-19. Task 9.3b. Numeração reservada ao supervisor.
 
