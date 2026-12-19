@@ -352,3 +352,93 @@ def test_t18_sink_ignora_transformacao(ambiente, tmp_path):
         assert not sink.exists()
         assert transporte.call_count == 1
     transformar.assert_not_called()
+
+
+FINAIS_R2 = [API, ASSET, "https://objects.githubusercontent.com/asset",
+             "https://release-assets.githubusercontent.com/asset"]
+LUGARES_R2 = ["valor", "chave", "objeto", "lista", "chave_aninhada"]
+
+
+def _fora_das_notas_r2(valor, lugar):
+    doc = _release()
+    if lugar == "valor":
+        doc["extra"] = valor
+    elif lugar == "chave":
+        doc[valor] = "ok"
+    else:
+        doc["assets"][0]["extra"] = {
+            "objeto": {"extra": valor}, "lista": [valor], "chave_aninhada": {valor: "ok"},
+        }[lugar]
+    return doc
+
+
+@pytest.mark.parametrize("final", FINAIS_R2)
+@pytest.mark.parametrize("cache", [False, True])
+@pytest.mark.parametrize("lugar", LUGARES_R2)
+@pytest.mark.parametrize("biblioteca", ["recaptcha", "hcaptcha"])
+@pytest.mark.parametrize("escape", ["abre", "fecha", "ambos"])
+def test_r2_escapes_nao_criam_biblioteca_lateral(ambiente, final, cache, lugar, biblioteca, escape):
+    texto = json.dumps(_fora_das_notas_r2(f"<script src={biblioteca}></script>", lugar))
+    if escape in ("abre", "ambos"):
+        texto = texto.replace("<", r"\u003c")
+    if escape in ("fecha", "ambos"):
+        texto = texto.replace(">", r"\u003e")
+    _comparar_controle(ambiente, _resposta(texto.encode(), final=final), "desafio_captcha",
+                       proxima=OUTRA_API if final == API else final, cache=cache)
+
+
+@pytest.mark.parametrize("final", FINAIS_R2)
+@pytest.mark.parametrize("cache", [False, True])
+@pytest.mark.parametrize("lugar", LUGARES_R2)
+@pytest.mark.parametrize("marcador,motivo", MARCADORES)
+@pytest.mark.parametrize("encoding,bom", [("utf-16-le", b"\xff\xfe"), ("utf-16-be", b"\xfe\xff")])
+def test_r2_vista_bytes_nao_desaparece(ambiente, final, cache, lugar, marcador, motivo, encoding, bom):
+    # Pares ASCII viram caracteres Unicode; nos bytes originais o marcador permanece.
+    ascii_bytes = marcador.encode("ascii")
+    if len(ascii_bytes) % 2:
+        ascii_bytes += b" "
+    doc = _fora_das_notas_r2(ascii_bytes.decode(encoding), lugar)
+    corpo = bom + json.dumps(doc, ensure_ascii=False).encode(encoding)
+    _comparar_controle(ambiente, _resposta(corpo, final=final), f"desafio_{motivo}",
+                       proxima=OUTRA_API if final == API else final, cache=cache)
+
+
+@pytest.mark.parametrize("final", FINAIS_R2)
+@pytest.mark.parametrize("cache", [False, True])
+@pytest.mark.parametrize("lugar", LUGARES_R2)
+def test_r2_escape_nao_muda_precedencia(ambiente, final, cache, lugar):
+    corpo = _json(_fora_das_notas_r2("captcha tspd", lugar)).replace(b"tspd", br"\u0074spd")
+    _comparar_controle(ambiente, _resposta(corpo, final=final), "desafio_captcha",
+                       proxima=OUTRA_API if final == API else final, cache=cache)
+
+
+@pytest.mark.parametrize("notas", ["captcha\nnotas", 'captcha "aspas"', "captcha ação", "<script>captcha</script>"])
+@pytest.mark.parametrize("indent", [None, 2])
+def test_r2_notas_complexas_continuam_isentas(ambiente, notas, indent):
+    ambiente(_resposta(_json(_release(notas), ensure_ascii=False, indent=indent)))
+    assert snapshot._download_latest_release() == ASSET
+
+
+@pytest.mark.parametrize("encoding", ["utf-8-sig", "utf-16", "utf-32"])
+def test_r2_codificacao_duvidosa_retem_corpo_original(ambiente, encoding):
+    corpo = json.dumps(_release("captcha")).encode(encoding)
+    _comparar_controle(ambiente, _resposta(corpo), "desafio_captcha")
+
+
+@pytest.mark.parametrize("extra", ["ação", "<elemento>", "linha\nnova"])
+def test_r2_grafia_duvidosa_fora_das_notas_retem_original(ambiente, extra):
+    doc = _release("captcha")
+    doc["extra"] = extra
+    _comparar_controle(ambiente, _resposta(_json(doc, ensure_ascii=False)), "desafio_captcha")
+
+
+@pytest.mark.parametrize("ordem", ["primeiro", "ultimo", "ausente"])
+def test_r2_membros_raiz_com_espacos_e_ordens(ambiente, ordem):
+    doc = _release('captcha\n"ação"')
+    notas = doc.pop("body")
+    if ordem == "primeiro":
+        doc = {"body": notas, **doc}
+    elif ordem == "ultimo":
+        doc["body"] = notas
+    ambiente(_resposta(b" \n\t" + _json(doc, indent=2, ensure_ascii=False) + b" \r\n"))
+    assert snapshot._download_latest_release() == ASSET

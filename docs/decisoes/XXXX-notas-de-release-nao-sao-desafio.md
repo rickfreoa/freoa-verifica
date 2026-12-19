@@ -21,6 +21,11 @@ As três correções anteriores perderam validação estrita do JSON ou garantia
   em qualquer profundidade (após decodificar escapes), aninhamento excessivo, tipo errado,
   outra tag ou status diferente de 200. Surrogate solto em qualquer campo, inclusive nas
   próprias notas, também mantém a detecção integral.
+  Na rodada 2, a isenção também exige bytes exatamente iguais ao texto em UTF-8 e,
+  fora do membro `body` da raiz, grafia ASCII sem escapes JSON nem `<`. Os membros
+  são localizados com o decodificador JSON após a validação estrita, sem regex de validação.
+  Isso impede a reserialização de criar scripts filtráveis, alterar a precedência dos
+  marcadores ou perder marcadores existentes apenas na vista dos bytes originais.
 - N5. O detector comum continua sendo o único. O desfecho é
   `Unavailable("desafio_<tipo>", "ambiental_desafio")`, com evidência sobre o corpo original,
   `url_final` quando houve redirecionamento e bloqueio dos hosts na guarda. O parâmetro
@@ -36,3 +41,8 @@ o motivo (`reason`) e a categoria continuam corretos.
 A transformação é função de módulo, estável por identidade, aplicada só à API da release.
 Asset binário e checksum não recebem o parâmetro. Nenhuma alteração nas notas publicadas,
 na política de acesso às fontes ou no contrato MCP/REST.
+
+Recusa conservadora adicional: releases legítimas em outras codificações, com Unicode,
+escapes ou `<` fora das notas voltam à detecção integral e podem ser recusadas por marcadores
+nas próprias notas. Unicode, escapes e Markdown dentro do valor de `body` continuam admitidos
+em UTF-8. A restrição não usa tabela de marcadores nem detector paralelo; amplia a dúvida de N4.

@@ -1113,8 +1113,9 @@ def _release_sem_notas(resp) -> str | None:
     if resp.status != 200:
         return None
     try:
+        original = texto_do_response(resp)
         release = json.loads(
-            texto_do_response(resp), parse_constant=recusar_constante, object_pairs_hook=sem_duplicatas,
+            original, parse_constant=recusar_constante, object_pairs_hook=sem_duplicatas,
         )
         if (
             not isinstance(release, dict)
@@ -1128,6 +1129,35 @@ def _release_sem_notas(resp) -> str | None:
             notas.encode("utf-8")  # dúvida nas próprias notas também mantém a detecção integral
         texto = json.dumps({k: v for k, v in release.items() if k != "body"}, ensure_ascii=False)
         texto.encode("utf-8")  # surrogate solto não recebe a isenção
+        if resp.body != original.encode("utf-8"):
+            return None  # outra codificação pode conter marcadores só na vista dos bytes
+
+        # JSON já validado: localizar os membros da raiz sem normalizar sua grafia.
+        # Só as notas podem conter escapes/Unicode/tags. Fora delas, a reserialização
+        # não pode criar tags que o detector filtre, mudar prioridade de marcadores
+        # ou perder a vista dos bytes. Dúvida devolve o corpo original ao único detector.
+        decoder = json.JSONDecoder()
+        pos = original.index("{") + 1
+        while True:
+            while original[pos] in " \t\r\n":
+                pos += 1
+            if original[pos] == "}":
+                break
+            inicio = pos
+            chave, pos = decoder.raw_decode(original, pos)
+            while original[pos] in " \t\r\n":
+                pos += 1
+            pos += 1  # dois-pontos, garantido pela leitura estrita anterior
+            while original[pos] in " \t\r\n":
+                pos += 1
+            _, pos = decoder.raw_decode(original, pos)
+            trecho = original[inicio:pos]
+            if chave != "body" and (not trecho.isascii() or "\\" in trecho or "<" in trecho):
+                return None
+            while original[pos] in " \t\r\n":
+                pos += 1
+            if original[pos] == ",":
+                pos += 1
         return texto
     except (RespostaInvalida, ValueError, RecursionError):
         return None
