@@ -24,10 +24,15 @@ Faltava o instrumento que faz os bytes chegarem ao produto.
   home, nunca dois cenários na mesma. `--raiz` e `--saida` ficam fora de qualquer repositório git e não
   podem ser, conter nem estar dentro do home real (padrão do produto e `FV_HOME` herdado). `FV_HOME` e
   `FV_STAGING_DIR` apontam para dentro do diretório do cenário durante a execução (o ambiente herdado é
-  restaurado depois). A home não é apagada: é evidência.
+  restaurado depois). A home não é apagada: é evidência. Arquivo de saída já existente (`relatorio.json`, `relatorio.md`,
+  `recibo-<nome>.json`) que não seja arquivo comum de um só nome (hard link, symlink, junção) recusa com
+  código 2, antes e de novo imediatamente antes da medição, para que a escrita nunca alcance destino fora
+  de `--saida`.
 - R4. **Sem rede.** Gancho de auditoria (PEP 578), por evento, ativo só durante o cenário e com
   autoteste que falha fechado, barra soquete de rede, resolução de nomes, `http.client` e processos
-  filhos. Tentativa de rede real: estado `rede_tentada`, código 3. `transport.capturar_navegador` e
+  filhos, com uma única exceção: o filho do parser isolado do produto (`python -P -m
+  freoa_verifica.parsers.isolated <perfil> ...`, em lista ou, no Windows, em linha de comando), que não tem rede e
+  roda com limites; sem ele a medição do produto inteiro não chega ao parser. Tentativa de rede real: estado `rede_tentada`, código 3. `transport.capturar_navegador` e
   `transport.capturar_assistida` falham fechado e ficam registradas como `navegador_pedido`.
 - R5. **Os bytes chegam pelo transporte.** São substituídos só `validate_url` (que continua chamando
   `validate_reference`) e `PinnedHTTPSConnection` (conexão em memória). É proibido substituir
@@ -40,7 +45,9 @@ Faltava o instrumento que faz os bytes chegarem ao produto.
   sai no recibo como `mapeada_pelo_operador`; o preparador nunca deduz rota de texto livre.
 - R6. **PDF.** `texto_a_renderizar_em_pdf` vira PDF de verdade (`%PDF-`, tabela de referências, várias
   linhas e páginas, acentos em WinAnsi), extraível por `pypdf`. Sem dependência nova. Caractere não
-  representável recusa com código 2, nunca substitui.
+  representável recusa com código 2, nunca substitui. O corpo tem de ser o que o MIME diz: `conteudo_utf8` só
+  com MIME de texto (`text/*`, `application/json`, `application/xml`, `application/xhtml+xml`,
+  `application/javascript`, `+json`, `+xml`); MIME de PDF, binário ou imagem com texto cru recusa (código 2).
 - R7. **Execução.** No mesmo processo, o preparador grava num temporário (removido ao final) a linha do
   cenário, byte a byte, e um arquivo de consultas vazio, e chama `freoa_verifica.porta_l.main` com
   `--cenarios-prontos` e, se pedido, `--selado`. Não reclassifica nem interpreta o resultado. O veredito

@@ -592,3 +592,78 @@ def test_script_nao_traz_resposta_do_servico_nem_substitui_o_transporte():
     fonte = (RAIZ / "scripts" / "porta_l_cenario.py").read_text(encoding="utf-8")
     for proibido in ("indexar_obra", "setattr(tr, \"fetch\"", "transport_fetch", "Verifica(", "EXEMPLO"):
         assert proibido not in fonte
+
+
+# Rodada 2 do D5 -----------------------------------------------------------------------------------------------------
+@pytest.mark.parametrize("ct", ["application/pdf", "APPLICATION/PDF; x=1", "application/x-pdf", "application/octet-stream",
+                                "image/png", "application/zip", ""])
+def test_corpo_de_texto_com_mime_nao_textual_recusa(tmp_path, capsys, ct):
+    r = registro(m=lambda r: recurso(r).update(content_type=ct))
+    rc, out = rodar(tmp_path, capsys, regs=[r])
+    assert rc == 2 and json.loads(out) == {"erro": "recurso_mime_incompativel"} and not (tmp_path / "raiz").exists()
+
+
+def test_mimes_de_texto_continuam_admitidos(tmp_path, capsys, monkeypatch):
+    for ct in ("text/html", "text/plain; charset=utf-8", "application/json", "application/ld+json", "application/xml"):
+        spec = sc.validar(registro(m=lambda r: recurso(r).update(content_type=ct)), "EXEMPLO-01", [])
+        assert spec["recursos"][0]["content_type"] == ct
+
+
+@pytest.mark.parametrize("alvo", ["relatorio.json", "relatorio.md", f"recibo-EXEMPLO-01-{ROTULO}.json"])
+def test_arquivo_de_saida_com_hard_link_recusa_sem_sobrescrever(tmp_path, capsys, monkeypatch, alvo):
+    marcador = tmp_path / "protegido" / "marcador.txt"
+    marcador.parent.mkdir()
+    marcador.write_text("INTACTO", encoding="utf-8")
+    saida = tmp_path / "saida"
+    saida.mkdir()
+    try:
+        os.link(marcador, saida / alvo)
+    except OSError:
+        pytest.skip("sem hard link neste sistema")
+    monkeypatch.setattr(porta_l, "Verifica", duble(lambda s, **kw: (buscar(), resposta("unknown"))[1]))
+    rc, out = rodar(tmp_path, capsys)
+    assert rc == 2 and json.loads(out) == {"erro": "saida_arquivo_suspeito"}
+    assert marcador.read_text(encoding="utf-8") == "INTACTO" and not (tmp_path / "raiz").exists()
+
+
+def test_saida_reaproveitada_com_arquivos_comuns_continua_valendo(tmp_path, capsys, monkeypatch):
+    (tmp_path / "saida").mkdir()
+    (tmp_path / "saida" / "relatorio.json").write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(porta_l, "Verifica", duble(lambda s, **kw: (buscar(), resposta("unknown"))[1]))
+    rc, _ = rodar(tmp_path, capsys)
+    assert rc == 0
+
+
+def test_gancho_admite_so_o_filho_do_parser_isolado():
+    import sys
+    ok = [sys.executable, "-P", "-m", "freoa_verifica.parsers.isolated", "normas_leg"]
+    assert sc._filho_do_parser((sys.executable, ok, None, None))
+    for ruim in (["python", "-c", "pass"], [sys.executable, "-m", "freoa_verifica.parsers.isolated", "x"],
+                 [sys.executable, "-P", "-m", "outro.modulo", "x"], [sys.executable, "-P", "-m", "freoa_verifica.parsers.isolated"],
+                 "texto"):
+        assert not sc._filho_do_parser((sys.executable, ruim, None, None))
+    assert sc._filho_do_parser((None, subprocess.list2cmdline(ok) + " --texto https://x.invalid/", None, None))  # Windows
+    assert not sc._filho_do_parser((None, subprocess.list2cmdline(ok[:3] + ["outro"]) + " x", None, None))
+    assert not sc._filho_do_parser((None, subprocess.list2cmdline(ok[:4]), None, None))  # sem perfil
+    assert not sc._filho_do_parser(())
+
+
+def test_ponta_a_ponta_com_metadados_validos_executa_o_parser_isolado(tmp_path, capsys):
+    uuid = "0123abcd-0123-4abc-8def-0123456789ab"
+    meta = {"legislationIdentifier": "urn:lex:br:federal:lei:2099-01-01;99999", "name": "Lei fictícia",
+            "abstract": f"Ementa inventada {ROTULO}",
+            "encoding": [{"version": "Current", "name": "texto", "inLanguage": "pt",
+                          "contentUrl": f"https://normas.leg.br/api/binario/{uuid}/texto"}]}
+    html = f"<html><body><!-- {ROTULO} --><h1>LEI Nº 99.999, DE 1º DE JANEIRO DE 2099.</h1><p>Art. 1º Texto inventado.</p></body></html>"
+
+    def m(r):
+        r["fixture"]["recursos"] = [
+            _res("robots", ROBOTS, "text/plain", f"User-agent: *\nAllow: /\n# {ROTULO}\n"),
+            _res("api", API.replace("lei:2099;", "lei:2099;"), "application/json", json.dumps(meta)),
+            _res("texto", f"https://normas.leg.br/api/public/binario/{uuid}/texto", "text/html", html)]
+
+    rc, out = rodar(tmp_path, capsys, regs=[registro(m=m)])
+    rec = recibo_de(tmp_path)
+    assert rec["tentativas_de_rede"] == [] and rec["estado"] == "servido", (rec["requisicoes"], rec["recursos_nao_pedidos"])
+    assert rec["recursos"][2]["vezes_servido"] >= 1  # o texto foi pedido; o parser isolado rodou sem a guarda barrar
+    assert rc == 0 and rec["classe_do_medidor"]

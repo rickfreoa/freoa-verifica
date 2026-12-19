@@ -27,6 +27,8 @@ import os
 import re
 import shutil
 import socket
+import stat
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -56,6 +58,7 @@ EVENTOS_BARRADOS = frozenset({
     "socket.__new__", "socket.bind", "socket.connect", "socket.sendto", "socket.sendmsg", "socket.getaddrinfo",
     "socket.gethostbyname", "socket.gethostbyaddr", "socket.getnameinfo", "http.client.connect", "http.client.send",
     "urllib.Request", "subprocess.Popen"})
+PARSER_ISOLADO = "freoa_verifica.parsers.isolated"  # o único filho admitido: parser do produto, sem rede, com limites
 _GUARDAS: list["Guarda"] = []
 _instalado = False
 
@@ -65,9 +68,27 @@ def _gancho(evento: str, args: tuple) -> None:
         return
     if evento == "socket.__new__" and len(args) > 1 and args[1] == getattr(socket, "AF_UNIX", object()):
         return  # soquete local do sistema, sem rede
+    if evento == "subprocess.Popen" and _filho_do_parser(args):
+        return
     for guarda in list(_GUARDAS):
         guarda.tentativas.append(evento)
     raise RedeBloqueada(f"rede ou processo barrado pelo preparador ({evento})")
+
+
+def _filho_do_parser(args: tuple) -> bool:
+    """`subprocess.Popen(executable, args, cwd, env)` do `parse_isolated`: `python -P -m <parser isolado> <perfil> ...`.
+
+    No Windows o gancho recebe `args` já como linha de comando (string); em POSIX, como lista.
+    """
+    try:
+        argv = args[1]
+        prefixo = [sys.executable, "-P", "-m", PARSER_ISOLADO]
+        if isinstance(argv, str):
+            return argv.startswith(subprocess.list2cmdline(prefixo) + " ")
+        argv = list(argv)
+        return len(argv) >= 5 and argv[:4] == prefixo and all(isinstance(a, str) for a in argv)
+    except (IndexError, TypeError):
+        return False
 
 
 class Guarda:
@@ -275,6 +296,17 @@ def _https_absoluta(url) -> bool:
         return False
 
 
+_MIME_TEXTO = re.compile(r"text/[a-z0-9.+-]+|application/(?:json|xml|xhtml\+xml|javascript)|application/[a-z0-9.+-]+\+(?:json|xml)")
+
+
+def _mime_compativel(content_type: str, pdf: bool) -> bool:
+    """`conteudo_utf8` só com MIME de texto; MIME de PDF só com PDF fabricado: o corpo tem de ser o que o MIME diz."""
+    tipo = content_type.split(";", 1)[0].strip().lower()
+    if pdf:
+        return True
+    return bool(_MIME_TEXTO.fullmatch(tipo))
+
+
 def _dict(v) -> dict:
     return v if isinstance(v, dict) else {}
 
@@ -322,6 +354,8 @@ def validar(registro: dict, id_: str, rotas_operador: list[str]) -> dict:
         texto = html if "conteudo_utf8" in r else pdf
         if not isinstance(texto, str) or rotulo.casefold() not in texto.casefold():
             raise Recusa("recurso_sem_rotulo")
+        if not _mime_compativel(ct, "conteudo_utf8" not in r):
+            raise Recusa("recurso_mime_incompativel")
         try:
             corpo = texto.encode("utf-8") if "conteudo_utf8" in r else gerar_pdf(texto)
         except UnicodeEncodeError:
@@ -375,6 +409,21 @@ def validar_destinos(raiz: Path, saida: Path, cenario: Path) -> None:
         raise Recusa("saida_no_cenario")
 
 
+def checar_arquivos_de_saida(saida: Path, nome_recibo: str) -> None:
+    """Destino já existente que não seja arquivo comum de um só nome (hard link, symlink, junção) escreveria fora da saída."""
+    for nome in ("relatorio.json", "relatorio.md", f"recibo-{nome_recibo}.json"):
+        arq = saida / nome
+        try:
+            st = arq.lstat()
+        except FileNotFoundError:
+            continue
+        except OSError:
+            raise Recusa("saida_arquivo_suspeito") from None
+        reparse = getattr(st, "st_file_attributes", 0) & 0x400  # FILE_ATTRIBUTE_REPARSE_POINT
+        if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or reparse:
+            raise Recusa("saida_arquivo_suspeito")
+
+
 def checar_chaves(tr, recursos: list[dict]) -> None:
     vistas: dict[tuple, str] = {}
     for rec in recursos:
@@ -415,6 +464,7 @@ def executar(args, linha: bytes, registro: dict, spec: dict, cenario: Path, said
     home.mkdir()
     staging.mkdir()
     saida.mkdir(parents=True, exist_ok=True)
+    checar_arquivos_de_saida(saida, spec["nome"])  # de novo, já com a saída criada e antes de o medidor gravar
     interc = Interceptador(tr, spec["recursos"])
     guarda = Guarda()
     antes = None
@@ -490,6 +540,7 @@ def main(argv=None) -> int:
         raiz, saida = args.raiz.resolve(), args.saida.resolve()
         cenario = raiz / spec["nome"]
         validar_destinos(raiz, saida, cenario)
+        checar_arquivos_de_saida(saida, spec["nome"])
         from freoa_verifica import transport as tr
         checar_chaves(tr, spec["recursos"])
         codigo, resumo = executar(args, linha, registro, spec, cenario, saida)
