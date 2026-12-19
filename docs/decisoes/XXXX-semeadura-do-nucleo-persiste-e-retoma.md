@@ -17,7 +17,10 @@ invocações, pois nada era retido entre elas.
 2. A chamada seguinte retoma: item já presente conta em `presentes` e não gera
    consulta. Nenhuma chamada refaz consulta de item persistido.
 3. `semear_nucleo` não muda: não confirma a transação do chamador. Exceção que
-   escape dela não confirma nada (o `close` descarta).
+   escape dela não confirma nada (o `close` descarta). O comando abre `BEGIN`
+   explícito antes de chamar `semear_nucleo`: uma transação por invocação. Sem ele,
+   na retomada (CF/ADCT já presentes, nenhum INSERT abre transação), o `RELEASE`
+   do savepoint externo confirmaria cada item antes da exceção.
 4. Teto por chamada (12), intervalo mínimo, robots e portão inalterados. Sem
    laço de repetição no comando: uma invocação, uma chamada pública, um teto.
 

@@ -161,3 +161,34 @@ def test_8_erro_sql_propaga_sem_confirmar(nucleo, tmp_path, monkeypatch):
         assert c.execute("SELECT count(*) FROM indice_federal").fetchone()[0] == 0
     finally:
         c.close()
+
+
+def _conta(tmp_path):
+    c = connect(tmp_path / "verifica.sqlite3")
+    try:
+        return c.execute("SELECT count(*) FROM indice_federal").fetchone()[0]
+    finally:
+        c.close()
+
+
+@pytest.mark.parametrize("falha", ["sql", "runtime", "valor"])
+def test_8b_excecao_na_retomada_nao_confirma_nada(nucleo, rodar, tmp_path, monkeypatch, falha):
+    """Retomada com CF/ADCT presentes (nenhum INSERT abre transação): a exceção não confirma itens."""
+    nucleo(com_cf([entrada(i) for i in range(1, 31)]))
+    rodar(teto=TETO)
+    antes = _conta(tmp_path)
+    assert antes == TETO + 1
+    if falha == "sql":
+        c = connect(tmp_path / "verifica.sqlite3")
+        c.execute("CREATE TRIGGER recusa AFTER INSERT ON indice_federal "
+                  "WHEN NEW.numero='15' BEGIN SELECT RAISE(FAIL, 'teste'); END")
+        c.commit()
+        c.close()
+        r, esperado = Resolvedor(), sqlite3.IntegrityError
+    else:
+        exc = RuntimeError("x") if falha == "runtime" else ValueError("x")
+        r, esperado = Resolvedor(respostas={15: exc}), type(exc)
+    monkeypatch.setattr(normas_leg, "NormasLegConnector", lambda *, home: r)
+    with pytest.raises(esperado):
+        cli.main(["--home", str(tmp_path), "acervo", "indexar-federal", "--nucleo", "--json"])
+    assert _conta(tmp_path) == antes

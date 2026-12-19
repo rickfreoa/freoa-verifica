@@ -495,9 +495,12 @@ def main(argv: list[str] | None = None) -> None:
                 from freoa_verifica.connectors.normas_leg import NormasLegConnector
                 from freoa_verifica.indice_federal import semear_nucleo
 
+                # Decisão XXXX: uma transação por invocação. Sem BEGIN, o RELEASE do savepoint
+                # externo confirma cada item já presente (CF/ADCT); a exceção não pode confirmar nada.
+                if not conn.in_transaction:
+                    conn.execute("BEGIN")
                 resumo_nucleo = semear_nucleo(conn, NormasLegConnector(home=home))
-                # Decisão XXXX: confirma o progresso (completo ou parcial) antes do exit;
-                # exceção de semear_nucleo não chega aqui e nada é confirmado.
+                # Confirma o progresso (completo ou parcial) antes do exit.
                 conn.commit()
                 _print_result({"status": "ok" if resumo_nucleo.completo else "parcial",
                                **asdict(resumo_nucleo)}, as_json=as_json)
