@@ -303,8 +303,13 @@ def test_e5_cada_linha_corrompida():
 
 def servico(tmp_path, monkeypatch):
     from freoa_verifica.service import Verifica
+    from freoa_verifica import carga
+    from types import SimpleNamespace
     svc = object.__new__(Verifica)
     svc.home = tmp_path
+    svc._local = SimpleNamespace(conn=object())
+    monkeypatch.setattr(carga, "renovar_nucleo", lambda *a, **kw: {
+        "status": "ok", "candidatas": 0, "renovadas": [], "falhas": [], "sem_renovacao": [], "retencoes": []})
     monkeypatch.setattr(svc, "revalidar_acervo", lambda **kw: {
         "status": "ok", "contagens": {"indisponivel": 0, "igual": 1}, "obras": 1})
     monkeypatch.setattr(svc, "renovar_acervo", lambda **kw: {

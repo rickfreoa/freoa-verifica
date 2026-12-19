@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import hashlib
 import math
 import time
 from dataclasses import dataclass
@@ -11,7 +12,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import urlsplit
 
-from freoa_verifica import indice_federal
+from freoa_verifica import indice_federal, revalidacao
 from freoa_verifica.aliases import WorkKey
 from freoa_verifica.connectors.base import Unavailable, sob_guarda
 from freoa_verifica.identity import IdentityMismatch, validate_identity
@@ -19,7 +20,7 @@ from freoa_verifica.parsers.model import document_from_dict
 from freoa_verifica.politica_captura import exigir_planalto_0098
 from freoa_verifica.service import Verifica
 from freoa_verifica.store import blobs, repo
-from freoa_verifica.verify import SourceAmbiguous, SourceUnavailable
+from freoa_verifica.verify import MemoryResolver, SourceAmbiguous, SourceUnavailable
 
 
 @dataclass(frozen=True)
@@ -246,6 +247,188 @@ def _falha(exc):
 
 def _fase(item, fase):
     return item.prioridade == 0 if fase == "nucleo" else 1 <= item.prioridade <= 4
+
+
+def _nucleo_marcado(conn, home):
+    """Itens do núcleo com marca admissível, agrupados pela obra efetivamente servida."""
+    entradas = json.loads(indice_federal.NUCLEO_TITULAR.read_text(encoding="utf-8"))
+    indice_federal._nucleo()
+    obras = {}
+    for item in _itens(conn):
+        if (item.prioridade != 0 or not item.capture_id or not item.capturado_em
+                or not any(_pertence(item, e) and (isinstance(e, str) or not e["conferir"]) for e in entradas)
+                or _conferir(conn, home, item, item.capture_id) is not None):
+            continue
+        wid = repo.get_parsed_document(conn, item.capture_id)["work_id"]
+        obras.setdefault(wid, []).append(item)
+    return obras
+
+
+class _ServicoRenovacao:
+    """Vista restrita da captura: bytes iguais não substituem o recibo servido.
+
+    Reutiliza o caminho real de captura sem alterar o serviço compartilhado.
+    Nenhuma captura é apagada ou rebaixada para desfazer uma indexação.
+    """
+
+    _capture_work = Verifica._capture_work
+
+    def __init__(self, svc, anterior, itens):
+        self._svc = svc
+        self._anterior = anterior
+        self._itens = itens
+        self.retencao = None
+
+    def __getattr__(self, nome):
+        return getattr(self._svc, nome)
+
+    def indexar_obra(self, **kwargs):
+        # Recusar antes de indexar: uma captura inadmissível não pode passar a
+        # ser servida enquanto a marca ainda aponta para a anterior.
+        resp, doc = kwargs["resposta"], kwargs["document"]
+        repo.conferir_tipos_do_recibo(resp)
+        repo.conferir_resposta_indexacao(resp, kwargs["body"], kwargs["source_id"],
+                                       url=kwargs.get("url"), fetched_at=kwargs.get("fetched_at"),
+                                       content_type=kwargs.get("content_type"))
+        if kwargs["source_id"] != "planalto":
+            self.retencao = "fonte_nao_planalto"
+        elif resp.status != 200 or revalidacao.instante(resp.fetched_at) is None:
+            self.retencao = "captura_nao_autentica"
+        elif resp.navegador_automatizado is None:
+            self.retencao = "captura_legada"
+        for endereco in (resp.url, resp.final_url):
+            url = urlsplit(endereco)
+            if (url.scheme not in {"http", "https"} or url.hostname not in {"planalto.gov.br", "www.planalto.gov.br"}
+                    or url.username or url.password):
+                self.retencao = "fonte_nao_planalto"
+            elif url.path.lower().endswith(("compilado.htm", "compilada.htm")):
+                self.retencao = "pagina_compilada"
+        wid = repo.get_parsed_document(self.conn, self._anterior["id"])["work_id"]
+        existentes = repo.avaliar_monotonia(self.conn, wid)[0]
+        if doc.quarantined or not existentes <= {(p.scope or "", p.path) for p in doc.provisions}:
+            self.retencao = "captura_nao_canonica"
+        for item in self._itens:
+            if validate_identity(_chave(item), doc, item.data or None) != _chave(item):
+                self.retencao = "identidade_do_item_divergente"
+            if _constitucional(item) and item.numero == "ADCT" and not any(
+                    p.path.startswith("adct/") and p.scope == "adct"
+                    and "ATO DAS DISPOSIÇÕES CONSTITUCIONAIS TRANSITÓRIAS" in p.headings
+                    and any(r.text.strip() for r in p.redactions) for p in doc.provisions):
+                self.retencao = "adct_ausente_na_captura"
+        if self.retencao or hashlib.sha256(kwargs["body"]).hexdigest() == self._anterior["sha256"]:
+            return _LeituraCarga(self.conn, self.home)._rebuild_from_db(kwargs["work_key"], _exact=True)
+        return self._svc.indexar_obra(**kwargs)
+
+
+@sob_guarda
+def renovar_nucleo(svc, conn, orcamento, dias, *, dormir=None):
+    """Recaptura apenas marcas admissíveis do núcleo, uma reserva por diploma (XXXX)."""
+    if conn is not svc.conn or conn.in_transaction:
+        raise ValueError("renovação exige a conexão do serviço sem transação pendente")
+    dormir = time.sleep if dormir is None else dormir
+    agora = datetime.now(timezone.utc)
+    pendentes = set(revalidacao.obras_pendentes(conn))
+    fila = []
+    for wid, itens in _nucleo_marcado(conn, svc.home).items():
+        cap = repo.get_capture(conn, itens[0].capture_id)
+        instante = revalidacao.instante(cap["fetched_at"])
+        if wid in pendentes or instante is None or agora - instante >= timedelta(days=dias):
+            fila.append((wid, itens, cap))
+    fila.sort(key=lambda x: (x[2]["fetched_at"], x[0]))
+    resultado = dict(status="ok", candidatas=len(fila), renovadas=[], sem_renovacao=[],
+                     retencoes=[], falhas=[], adiadas=[], interrompido=None, motivo=None)
+
+    def adiar(motivo, interrompido):
+        resultado.update(interrompido=interrompido, motivo=motivo)
+        resultado["adiadas"].append({"motivo": motivo})
+
+    for wid, itens, anterior in fila:
+        if svc._read_only or _offline(svc):
+            adiar("offline", "offline")
+            break
+        try:
+            exigir_planalto_0098(svc.home)
+        except Unavailable as exc:
+            adiar(exc.reason, "rota_desligada")
+            break
+        permissao = orcamento.permitir("renovacao")
+        if not permissao.ok:
+            adiar(permissao.motivo, "disjuntor" if permissao.motivo == "disjuntor" else "orcamento")
+            break
+        obra = {"work_id": wid, "capture_id_anterior": anterior["id"], "urns": [i.urn for i in itens]}
+        existentes = {c["id"] for c in repo.captures_for_work(conn, wid)}
+        status, desafio, retencao, novo = None, False, None, None
+        captura = _ServicoRenovacao(svc, anterior, itens)
+        try:
+            dormir(permissao.espera_s)
+            novo = _capturar(captura, itens[0])
+            retencao = captura.retencao
+            status = 200
+        except IdentityMismatch:
+            status, retencao = 200, "identidade_do_item_divergente"
+        except SourceAmbiguous:
+            status, retencao = 200, "resultado_ambiguo"
+        except SourceUnavailable as exc:
+            status, desafio, parada = _falha(exc)
+            motivo = exc.reason.removeprefix("planalto:")
+            if motivo in {"orcamento", "teto", "acervo_legado_sem_nova_captura"}:
+                adiar(exc.reason, "orcamento" if motivo != "acervo_legado_sem_nova_captura" else "rota_desligada")
+            elif parada:
+                resultado["falhas"].append({**obra, "motivo": exc.reason})
+                resultado.update(interrompido=parada, motivo=exc.reason)
+            else:
+                retencao = motivo
+        finally:
+            orcamento.registrar(status, desafio)
+            svc._resolver = MemoryResolver()
+            svc._acervo_cache = None
+        if conn.in_transaction:
+            raise ValueError("captura ainda não confirmada; índice não marcado")
+        if resultado["interrompido"]:
+            break
+        # A indexação devolve a captura anterior quando a nova perde dispositivos.
+        # Inspecionar os novos recibos distingue retenção de bytes idênticos.
+        novas = [c for c in repo.captures_for_work(conn, wid) if c["id"] not in existentes]
+        if retencao is None and novas:
+            retencao = next((m for i in itens
+                             if (m := _conferir(conn, svc.home, i, novas[0]["id"]))), None)
+        cid = getattr(novo, "capture_id", None)
+        if retencao is None:
+            retencao = ("resultado_ambiguo" if isinstance(novo, list) else "sem_rota" if novo is None else
+                        next((m for i in itens if (m := _conferir(conn, svc.home, i, cid))), None))
+        if retencao:
+            for item in itens:
+                _reter(conn, item, retencao, agora)
+            resultado["retencoes"].append({**obra, "motivo": retencao})
+            continue
+        cap = repo.get_capture(conn, cid)
+        if cid == anterior["id"] or cap["sha256"] == anterior["sha256"]:
+            resultado["sem_renovacao"].append({**obra, "motivo": "bytes_identicos"})
+            continue
+        # A captura já fez commit e todos os escopos passaram na conferência.
+        # CF e ADCT trocam de marca juntos, sem apagar ou rebaixar captura alguma.
+        with conn:
+            for item in itens:
+                mudou = conn.execute(
+                    "UPDATE indice_federal SET capturado_em=?, capture_id=? WHERE urn=? AND capture_id=?",
+                    (cap["fetched_at"], cid, item.urn, item.capture_id),
+                ).rowcount
+                if mudou != 1:
+                    raise ValueError("marca alterada durante a renovação")
+                conn.execute("DELETE FROM carga_retencao WHERE urn=?", (item.urn,))
+        versao, sinal = revalidacao.pendencia(conn, wid)
+        instante = revalidacao.instante(cap["fetched_at"])
+        if sinal is None or (instante is not None and instante > sinal):
+            revalidacao.desmarcar_se_inalterada(conn, wid, versao)
+        resultado["renovadas"].append({**obra, "capture_id": cid, "fetched_at": cap["fetched_at"]})
+    progresso = any(resultado[k] for k in ("renovadas", "sem_renovacao", "retencoes"))
+    if resultado["falhas"]:
+        resultado["status"] = "parcial" if progresso else "indisponivel"
+    elif resultado["adiadas"]:
+        resultado["status"] = "parcial" if progresso else "adiado"
+    elif resultado["retencoes"] or resultado["sem_renovacao"]:
+        resultado["status"] = "parcial"
+    return resultado
 
 
 def carregar(svc, conn, orcamento, fase, ate=None, *, limite=None, dormir=time.sleep) -> RelatorioCarga:
