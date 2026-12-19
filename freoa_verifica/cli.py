@@ -496,6 +496,9 @@ def main(argv: list[str] | None = None) -> None:
                 from freoa_verifica.indice_federal import semear_nucleo
 
                 resumo_nucleo = semear_nucleo(conn, NormasLegConnector(home=home))
+                # Decisão XXXX: confirma o progresso (completo ou parcial) antes do exit;
+                # exceção de semear_nucleo não chega aqui e nada é confirmado.
+                conn.commit()
                 _print_result({"status": "ok" if resumo_nucleo.completo else "parcial",
                                **asdict(resumo_nucleo)}, as_json=as_json)
                 if not resumo_nucleo.completo:
