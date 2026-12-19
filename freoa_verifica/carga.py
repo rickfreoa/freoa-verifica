@@ -264,6 +264,28 @@ def _nucleo_marcado(conn, home):
     return obras
 
 
+class _ConexaoPromocao:
+    """Commits internos da indexação pertencem à transação da promoção."""
+
+    def __init__(self, conn):
+        self._conn = conn
+
+    def __getattr__(self, nome):
+        return getattr(self._conn, nome)
+
+    def commit(self):
+        pass  # Somente _promover confirma a captura junto com todas as marcas.
+
+    def rollback(self):
+        raise ValueError("indexação abortou a promoção do núcleo")
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False  # A exceção chega ao rollback da transação externa.
+
+
 class _ServicoRenovacao:
     """Vista restrita da captura: bytes iguais não substituem o recibo servido.
 
@@ -278,6 +300,7 @@ class _ServicoRenovacao:
         self._anterior = anterior
         self._itens = itens
         self.retencao = None
+        self._indexacao = None
 
     def __getattr__(self, nome):
         return getattr(self._svc, nome)
@@ -317,7 +340,47 @@ class _ServicoRenovacao:
                 self.retencao = "adct_ausente_na_captura"
         if self.retencao or hashlib.sha256(kwargs["body"]).hexdigest() == self._anterior["sha256"]:
             return _LeituraCarga(self.conn, self.home)._rebuild_from_db(kwargs["work_key"], _exact=True)
-        return self._svc.indexar_obra(**kwargs)
+        # A captura fica em memória até o registro do orçamento. Não existe
+        # commit intermediário que exponha um texto sem a respectiva marca.
+        self._indexacao = kwargs
+        return _LeituraCarga(self.conn, self.home)._rebuild_from_db(kwargs["work_key"], _exact=True)
+
+    def _promover(self, wid):
+        conn = self._svc.conn
+        conn.execute("BEGIN IMMEDIATE")
+        self.conn = _ConexaoPromocao(conn)
+        self._resolver = MemoryResolver()
+        try:
+            for item in self._itens:
+                marca = conn.execute("SELECT capture_id FROM indice_federal WHERE urn=?", (item.urn,)).fetchone()
+                if (not marca or marca[0] != item.capture_id
+                        or _conferir(conn, self.home, item, item.capture_id) is not None):
+                    raise ValueError("marca alterada durante a renovação")
+            novo = Verifica.indexar_obra(self, **self._indexacao)
+            motivo = next((m for i in self._itens
+                           if (m := _conferir(conn, self.home, i, novo.capture_id))), None)
+            if motivo:
+                return None, motivo
+            cap = repo.get_capture(conn, novo.capture_id)
+            for item in self._itens:
+                mudou = conn.execute(
+                    "UPDATE indice_federal SET capturado_em=?, capture_id=? WHERE urn=? AND capture_id=?",
+                    (cap["fetched_at"], novo.capture_id, item.urn, item.capture_id),
+                ).rowcount
+                if mudou != 1:
+                    raise ValueError("marca alterada durante a renovação")
+                conn.execute("DELETE FROM carga_retencao WHERE urn=?", (item.urn,))
+            versao, sinal = revalidacao.pendencia(conn, wid)
+            instante = revalidacao.instante(cap["fetched_at"])
+            if sinal is None or (instante is not None and instante > sinal):
+                revalidacao.desmarcar_se_inalterada(self.conn, wid, versao)
+            conn.commit()
+            return novo, None
+        finally:
+            if conn.in_transaction:
+                conn.rollback()
+            self._svc._resolver = MemoryResolver()
+            self._svc._acervo_cache = None
 
 
 @sob_guarda
@@ -356,7 +419,6 @@ def renovar_nucleo(svc, conn, orcamento, dias, *, dormir=None):
             adiar(permissao.motivo, "disjuntor" if permissao.motivo == "disjuntor" else "orcamento")
             break
         obra = {"work_id": wid, "capture_id_anterior": anterior["id"], "urns": [i.urn for i in itens]}
-        existentes = {c["id"] for c in repo.captures_for_work(conn, wid)}
         status, desafio, retencao, novo = None, False, None, None
         captura = _ServicoRenovacao(svc, anterior, itens)
         try:
@@ -386,14 +448,10 @@ def renovar_nucleo(svc, conn, orcamento, dias, *, dormir=None):
             raise ValueError("captura ainda não confirmada; índice não marcado")
         if resultado["interrompido"]:
             break
-        # A indexação devolve a captura anterior quando a nova perde dispositivos.
-        # Inspecionar os novos recibos distingue retenção de bytes idênticos.
-        novas = [c for c in repo.captures_for_work(conn, wid) if c["id"] not in existentes]
-        if retencao is None and novas:
-            retencao = next((m for i in itens
-                             if (m := _conferir(conn, svc.home, i, novas[0]["id"]))), None)
+        if retencao is None and captura._indexacao is not None:
+            novo, retencao = captura._promover(wid)
         cid = getattr(novo, "capture_id", None)
-        if retencao is None:
+        if retencao is None and captura._indexacao is None:
             retencao = ("resultado_ambiguo" if isinstance(novo, list) else "sem_rota" if novo is None else
                         next((m for i in itens if (m := _conferir(conn, svc.home, i, cid))), None))
         if retencao:
@@ -405,21 +463,6 @@ def renovar_nucleo(svc, conn, orcamento, dias, *, dormir=None):
         if cid == anterior["id"] or cap["sha256"] == anterior["sha256"]:
             resultado["sem_renovacao"].append({**obra, "motivo": "bytes_identicos"})
             continue
-        # A captura já fez commit e todos os escopos passaram na conferência.
-        # CF e ADCT trocam de marca juntos, sem apagar ou rebaixar captura alguma.
-        with conn:
-            for item in itens:
-                mudou = conn.execute(
-                    "UPDATE indice_federal SET capturado_em=?, capture_id=? WHERE urn=? AND capture_id=?",
-                    (cap["fetched_at"], cid, item.urn, item.capture_id),
-                ).rowcount
-                if mudou != 1:
-                    raise ValueError("marca alterada durante a renovação")
-                conn.execute("DELETE FROM carga_retencao WHERE urn=?", (item.urn,))
-        versao, sinal = revalidacao.pendencia(conn, wid)
-        instante = revalidacao.instante(cap["fetched_at"])
-        if sinal is None or (instante is not None and instante > sinal):
-            revalidacao.desmarcar_se_inalterada(conn, wid, versao)
         resultado["renovadas"].append({**obra, "capture_id": cid, "fetched_at": cap["fetched_at"]})
     progresso = any(resultado[k] for k in ("renovadas", "sem_renovacao", "retencoes"))
     if resultado["falhas"]:

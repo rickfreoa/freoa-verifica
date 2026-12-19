@@ -28,9 +28,16 @@ quarentena, monotonia estrutural e presença do ADCT nos itens aplicáveis.
 Retenção ou bytes idênticos devolvem a captura anterior sem indexar uma
 substituta. A rotina não apaga nem rebaixa capturas.
 
-Uma captura nova só recebe a marca após o commit da captura e `_conferir`
-de todos os itens da obra. A troca das marcas é transacional e condicionada
-à preservação das marcas anteriores. Falha, retenção e bytes idênticos
+Uma resposta nova aguarda em memória o registro do orçamento. Depois,
+indexação, `_conferir` de todos os itens, troca das marcas e baixa da
+pendência compõem uma única transação SQLite. Os commits internos da
+indexação são subordinados ao commit dessa transação; nenhuma conexão
+externa vê a captura nova antes da marca correspondente. A admissibilidade
+e as marcas anteriores são reconferidas sob bloqueio de escrita antes da
+indexação. Falha na indexação, conferência, marca, baixa da pendência ou
+commit desfaz toda a transação; falha no orçamento impede sua abertura.
+Não há exclusão nem rebaixamento de captura anteriormente confirmada.
+Falha, retenção e bytes idênticos
 mantêm a marca, a captura servida e eventual pendência. Retenções ficam em
 `carga_retencao`. Sinal posterior à captura nova permanece pendente.
 Nada aqui atribui `verified` ou infere vigência.

@@ -1,5 +1,6 @@
 """9.3c: documentos e recibos sintéticos, gerados em home temporário, sem rede."""
 import json
+import sqlite3
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
@@ -248,7 +249,8 @@ def test_pendencia_recente_renova_e_sinal_concorrente_permanece(carga, ambiente,
     assert antigo.work_id in revalidacao.obras_pendentes(ambiente.conn)
 
 
-def test_cf_adct_uma_reserva_e_duas_marcas(carga, ambiente, monkeypatch):
+@pytest.mark.parametrize("falha_segunda_marca", [False, True])
+def test_cf_adct_uma_reserva_e_duas_marcas(carga, ambiente, monkeypatch, falha_segunda_marca):
     from freoa_verifica import indice_federal
     entradas = [{"especie": "constituicao", "numero": n, "ano": 1988, "conferir": False, "rotulo": str(n)}
                 for n in (None, "ADCT")]
@@ -274,6 +276,19 @@ def test_cf_adct_uma_reserva_e_duas_marcas(carga, ambiente, monkeypatch):
     for item in carga._itens(ambiente.conn):
         carga._marcar(ambiente.conn, item, antigo.capture_id)
     monkeypatch.setattr(carga, "_capturar", lambda svc, item: indexar(svc, "Novo.", datetime.now(timezone.utc).isoformat()))
+    if falha_segunda_marca:
+        antes = carga._itens(ambiente.conn)
+        ambiente.conn.execute("CREATE TEMP TRIGGER negar_segunda_marca BEFORE UPDATE OF capture_id "
+                              "ON indice_federal WHEN EXISTS (SELECT 1 FROM indice_federal "
+                              "WHERE capture_id != OLD.capture_id) "
+                              "BEGIN SELECT RAISE(ABORT, 'segunda marca negada'); END")
+        with pytest.raises(sqlite3.IntegrityError, match="segunda marca negada"):
+            renovar(carga, ambiente)
+        assert not ambiente.conn.in_transaction
+        assert carga._itens(ambiente.conn) == antes
+        assert ambiente._rebuild_from_db(key, _exact=True).capture_id == antigo.capture_id
+        assert carga.cobertura(ambiente.conn)["nucleo"]["capturados"] == 2
+        return
     r = renovar(carga, ambiente)
     assert r["candidatas"] == len(r["renovadas"]) == 1
     novas = {i.capture_id for i in carga._itens(ambiente.conn)}
@@ -296,3 +311,108 @@ def test_captura_sem_commit_nao_muda_marca(carga, ambiente, monkeypatch):
         renovar(carga, ambiente)
     ambiente.conn.rollback()
     assert carga._itens(ambiente.conn) == antes
+
+
+@pytest.mark.parametrize("falha", ["orcamento", "marca", "pendencia", "commit", "conferencia", "indexacao"])
+def test_falha_posterior_preserva_nucleo(carga, ambiente, monkeypatch, falha):
+    """Conector sintético; captura, indexação e falhas SQLite reais (D5 r2)."""
+    from freoa_verifica.assistida.automatizada import config_gravar
+    from freoa_verifica.store import blobs
+
+    antigo, = preparar(carga, ambiente)
+    antes = carga._itens(ambiente.conn)
+    _pendencia(ambiente, antigo.work_id, antigo.fetched_at)
+    config_gravar(ambiente.home, True)
+    body = blobs.get_blob(antigo.sha256, home=ambiente.home).replace(b"Texto inicial.", b"Texto novo.")
+    monkeypatch.setattr(ambiente, "_get", lambda fonte: SimpleNamespace(
+        resolve=lambda key: SimpleNamespace(title="Lei sintética"),
+        fetch=lambda cand: resposta0098(body, antigo.url, datetime.now(timezone.utc).isoformat()),
+        parse=lambda resp: parse_planalto(body)))
+    orc = Orcamento(ambiente.home / "orcamento_planalto.json")
+    registrar = orc.registrar
+    atingida = []
+
+    def autorizar(acao, tabela, coluna, banco, gatilho):
+        negar = ((falha == "marca" and acao == sqlite3.SQLITE_UPDATE and tabela == "indice_federal")
+                 or (falha == "pendencia" and acao == sqlite3.SQLITE_DELETE and tabela == "sync_state")
+                 or (falha == "indexacao" and acao == sqlite3.SQLITE_INSERT and tabela == "parsed_document")
+                 or (falha == "commit" and acao == sqlite3.SQLITE_TRANSACTION and tabela == "COMMIT"))
+        if negar:
+            atingida.append(falha)
+        return sqlite3.SQLITE_DENY if negar else sqlite3.SQLITE_OK
+
+    def registrar_com_falha(status, desafio):
+        if falha == "orcamento":
+            atingida.append(falha)
+            raise OSError("falha sintética no orçamento")
+        registrar(status, desafio)
+        ambiente.conn.set_authorizer(autorizar)
+
+    monkeypatch.setattr(orc, "registrar", registrar_com_falha)
+    conferir = carga._conferir
+
+    def conferir_com_falha(conn, home, item, cid):
+        if falha == "conferencia" and cid != antigo.capture_id:
+            atingida.append(falha)
+            return "captura_nao_autentica"
+        return conferir(conn, home, item, cid)
+
+    monkeypatch.setattr(carga, "_conferir", conferir_com_falha)
+    if falha == "indexacao":
+        ambiente.conn.set_authorizer(autorizar)
+    try:
+        if falha == "conferencia":
+            r = renovar(carga, ambiente, orc)
+            assert r["retencoes"] and not r["renovadas"]
+        elif falha == "indexacao":
+            try:
+                r = renovar(carga, ambiente, orc)
+            except (sqlite3.DatabaseError, ValueError):
+                pass
+            else:
+                assert r["falhas"] and not r["renovadas"]
+        else:
+            with pytest.raises((OSError, sqlite3.DatabaseError)):
+                renovar(carga, ambiente, orc)
+    finally:
+        ambiente.conn.set_authorizer(None)
+    assert atingida
+    assert not ambiente.conn.in_transaction
+    assert carga._itens(ambiente.conn) == antes
+    assert ambiente._rebuild_from_db(antigo.work_key, _exact=True).capture_id == antigo.capture_id
+    assert carga.cobertura(ambiente.conn)["nucleo"]["capturados"] == 1
+    assert antigo.work_id in revalidacao.obras_pendentes(ambiente.conn)
+    monkeypatch.setattr(ambiente, "_capture_work", proibido)
+    geral = ambiente.renovar_acervo(dias=21)
+    assert [o["work_id"] for o in geral["nucleo_planalto"]] == [antigo.work_id]
+    assert geral["renovadas"] == geral["falhas"] == geral["sem_renovacao"] == []
+
+
+def test_promocao_so_e_visivel_com_marca_confirmada(carga, ambiente, monkeypatch):
+    antigo, = preparar(carga, ambiente)
+    observacoes = []
+    conferir = carga._conferir
+
+    # Usa o nome real do banco; nenhuma conexão com o home pessoal.
+    banco = next(r[2] for r in ambiente.conn.execute("PRAGMA database_list") if r[1] == "main")
+    conectar = sqlite3.connect
+
+    def observar_conn(conn, home, item, cid):
+        if cid != antigo.capture_id:
+            with conectar(banco) as leitor:
+                leitor.row_factory = sqlite3.Row
+                marca = leitor.execute("SELECT capture_id FROM indice_federal").fetchone()[0]
+                servida = carga._LeituraCarga(leitor, home)._rebuild_from_db(antigo.work_key, _exact=True)
+                observacoes.append((marca, servida.capture_id))
+        return conferir(conn, home, item, cid)
+
+    monkeypatch.setattr(carga, "_conferir", observar_conn)
+    monkeypatch.setattr(carga, "_capturar", lambda svc, item: documento(
+        svc, carga._chave(item), datetime.now(timezone.utc).isoformat(), "Novo texto."))
+    r = renovar(carga, ambiente)
+    assert len(r["renovadas"]) == 1
+    assert observacoes
+    assert set(observacoes) == {(antigo.capture_id, antigo.capture_id)}
+    marca, = carga._itens(ambiente.conn)
+    assert marca.capture_id != antigo.capture_id
+    assert ambiente._rebuild_from_db(antigo.work_key, _exact=True).capture_id == marca.capture_id
