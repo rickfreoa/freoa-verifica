@@ -1093,6 +1093,46 @@ def _install_snapshot(
             shutil.rmtree(staging_download, ignore_errors=True)
 
 
+def _release_sem_notas(resp) -> str | None:
+    """Só retira notas de JSON estrito da release pedida; dúvida mantém o corpo original."""
+    from freoa_verifica import __version__
+    from freoa_verifica.texto_resposta import texto_do_response
+    from freoa_verifica.transport import RespostaInvalida
+
+    def recusar_constante(valor):
+        raise ValueError("constante_nao_json")
+
+    def sem_duplicatas(pares):
+        objeto = {}
+        for chave, valor in pares:
+            if chave in objeto:
+                raise ValueError("chave_duplicada")
+            objeto[chave] = valor
+        return objeto
+
+    if resp.status != 200:
+        return None
+    try:
+        release = json.loads(
+            texto_do_response(resp), parse_constant=recusar_constante, object_pairs_hook=sem_duplicatas,
+        )
+        if (
+            not isinstance(release, dict)
+            or release.get("tag_name") != f"v{__version__}"
+            or not isinstance(release.get("assets"), list)
+            or not isinstance(release.get("body"), (str, type(None)))
+        ):
+            return None
+        notas = release.get("body")
+        if notas is not None:
+            notas.encode("utf-8")  # dúvida nas próprias notas também mantém a detecção integral
+        texto = json.dumps({k: v for k, v in release.items() if k != "body"}, ensure_ascii=False)
+        texto.encode("utf-8")  # surrogate solto não recebe a isenção
+        return texto
+    except (RespostaInvalida, ValueError, RecursionError):
+        return None
+
+
 def _download_latest_release(*, staging_dir: str | Path | None = None, vinculo: dict | None = None) -> Path:
     """Baixa o asset da release `v<__version__>` via API GitHub (hosts permitidos); nunca de release anterior."""
     from freoa_verifica import __version__
@@ -1108,6 +1148,7 @@ def _download_latest_release(*, staging_dir: str | Path | None = None, vinculo: 
         user_agent="identified",
         timeout=60.0,
         max_bytes=5 * 1024 * 1024,
+        corpo_de_desafio=_release_sem_notas,
     )
     release = json.loads(texto_do_response(resp))
     if not isinstance(release, dict):

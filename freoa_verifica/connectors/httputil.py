@@ -94,7 +94,7 @@ def _politica(kw: Mapping[str, Any]) -> tuple:
         kw["hosts"], tuple(sorted(prefixos.items())), kw["mimes"],
         kw.get("max_bytes", _MAX_BYTES), kw.get("max_redirects", _MAX_REDIRECTS),
         kw.get("check_challenge", True), kw.get("ignore_challenge_kinds") or frozenset(),
-        kw.get("expected_content"),
+        kw.get("expected_content"), kw.get("corpo_de_desafio"),
         kw.get("fonte"), kw.get("waf_estrito", False),
     )
 
@@ -143,6 +143,7 @@ def _connector_fetch(
     check_challenge: bool = True,
     ignore_challenge_kinds: frozenset[str] | None = None,
     expected_content: str | None = None,
+    corpo_de_desafio: Callable[[Response], str | None] | None = None,
     antes_do_salto: Any = None,
     repeticao: int | None = None,
     fonte: str | None = None,
@@ -187,12 +188,13 @@ def _connector_fetch(
     _checar_desafio(
         resp, url, sink=sink, check_challenge=check_challenge,
         ignore_challenge_kinds=ignore_challenge_kinds, expected_content=expected_content,
+        corpo_de_desafio=corpo_de_desafio,
         fonte=fonte,
     )
     return resp
 
 
-_CHAVES_DESAFIO = ("check_challenge", "ignore_challenge_kinds", "expected_content", "fonte")
+_CHAVES_DESAFIO = ("check_challenge", "ignore_challenge_kinds", "expected_content", "corpo_de_desafio", "fonte")
 
 
 def _checar_desafio(
@@ -203,6 +205,7 @@ def _checar_desafio(
     check_challenge: bool = True,
     ignore_challenge_kinds: frozenset[str] | None = None,
     expected_content: str | None = None,
+    corpo_de_desafio: Callable[[Response], str | None] | None = None,
     fonte: str | None = None,
 ) -> None:
     if not check_challenge:
@@ -211,9 +214,14 @@ def _checar_desafio(
     if sink is not None:
         with Path(sink).open("rb") as stream:
             sample = stream.read(65536)
+    corpo = sample
+    if corpo_de_desafio is not None and sink is None:
+        transformado = corpo_de_desafio(resp)
+        if isinstance(transformado, str):
+            corpo = transformado
     try:
         found = detect_challenge(
-            status=resp.status, headers=resp.headers, body=sample,
+            status=resp.status, headers=resp.headers, body=corpo,
             expected_content=expected_content, parcial=sink is not None and len(sample) >= 65536,
             content_type=resp.content_type,
             fonte=fonte,
