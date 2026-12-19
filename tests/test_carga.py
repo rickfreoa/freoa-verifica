@@ -1,6 +1,7 @@
 """Carga offline; documentos sintéticos gerados aqui para testar o controlador."""
 
 import importlib
+import hashlib
 import json
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
@@ -51,13 +52,30 @@ def semear(svc, n=2, prioridade=0):
     svc.conn.commit()
 
 
-def capturar(svc, work, fonte="planalto"):
+def resposta0098(body, url, fetched_at="2026-12-01T00:00:00+00:00"):
+    """Recibo sintético: prova das regras da carga, sem navegador ou rede."""
+    from freoa_verifica.transport import Response
+    from freoa_verifica.identidade_http import user_agent_do_modo
+    from freoa_verifica.assistida.automatizada import ACCEPT_LANGUAGE
+
+    sha = hashlib.sha256(body).hexdigest()
+    recibo = dict(procedencia="navegador_automatizado", modalidade_acesso="navegador_automatizado",
+                  documentos=1, url=url, navegador="Brave sintético", sessao_id="teste", obtencao_id=sha,
+                  cabecalhos={"Accept-Language": ACCEPT_LANGUAGE}, sha256=sha,
+                  user_agent=user_agent_do_modo("navegador_identificado",
+                                              ua_nativo="Mozilla/5.0 HeadlessChrome/158.0.0.0 Safari/537.36"))
+    return Response(url, url, 200, {}, body, sha, fetched_at, [], "text/html",
+                    content_type="text/html; charset=utf-8", navegador_automatizado=recibo)
+
+
+def capturar(svc, work, fonte="planalto", *, legado=False, sufixo="", quando="2026-12-01T00:00:00+00:00"):
     body = (f"<html><h1>LEI Nº {work.number}, DE 1 DE JANEIRO DE {work.year}</h1>"
             "<p>Art. 1º Texto sintético para teste do controlador.</p></html>").encode()
     doc = parse_planalto(body)
+    url = f"https://www.planalto.gov.br/ccivil_03/leis/l{work.number}{sufixo}.htm"
     rw = svc.indexar_obra(source_id=fonte, work_key=work, document=doc, body=body,
-                         url=f"https://www.planalto.gov.br/ccivil_03/leis/l{work.number}.htm",
-                         fetched_at="2026-12-01T00:00:00+00:00", work_date="2020-01-01",
+                         url=url, resposta=None if legado or fonte != "planalto" else resposta0098(body, url, quando),
+                         fetched_at=quando, work_date="2020-01-01",
                          content_type="text/html; charset=utf-8")
     svc.conn.commit()
     return rw
@@ -304,7 +322,14 @@ def test_cobertura_denominador_arquivo_e_universo_ausente(carga, ambiente, monke
     monkeypatch.setattr(ambiente, "_capture_work", lambda work, **kw: capturar(ambiente, work))
     executar(carga, ambiente)
     c = carga.cobertura(ambiente.conn)
-    assert c["nucleo"] == {"capturados": 2, "total": 2, "fracao": 1.0}
+    assert c["nucleo"] == {"capturados": 2, "total": 2, "fracao": 1.0,
+                           "itens": [dict(rotulo=str(n), estado="ok", capture_id=i.capture_id,
+                                          url=f"https://www.planalto.gov.br/ccivil_03/leis/l{n}.htm",
+                                          fetched_at="2026-12-01T00:00:00+00:00",
+                                          sha256=carga.repo.get_capture(ambiente.conn, i.capture_id)["sha256"],
+                                          modalidade_acesso="navegador_automatizado", dispositivos=1,
+                                          com_redacao_anterior=0)
+                                     for n, i in enumerate(carga._itens(ambiente.conn), 1)]}
     assert c["carga2"] == {"status": "indisponivel", "motivo": "universo_nao_enumerado"}
     assert executar(carga, ambiente, fase="leis", ate=0.5).interrompido == "universo_nao_enumerado"
 
@@ -583,12 +608,24 @@ def test_0098_falha_real_interrompe_sem_reter(rota0098, motivo, interrompido):
 
 def test_0098_decreto_sem_regra_nao_usa_url_indice(rota0098):
     svc, browser = rota0098
-    semear0098(svc, "11129", "decreto", 2022, "2022-07-11")
+    # 9.3a acrescenta regra desde 2019; antes disso continua sem rota.
+    semear0098(svc, "9580", "decreto", 2018, "2018-11-22")
     r = executar0098(svc)
     assert (r.capturados, r.retidos, r.interrompido) == (0, 1, None)
     assert r.retencoes[0]["motivo"] == "sem_rota"
     assert marcas(svc) == 0
     browser.assert_not_called()
+
+
+def test_0098_decreto_com_regra_nao_usa_indice_nem_aceita_outra_norma(rota0098):
+    svc, browser = rota0098
+    semear0098(svc, "11129", "decreto", 2022, "2022-07-11")
+    r = executar0098(svc)
+    assert (r.capturados, r.retidos, r.interrompido) == (0, 1, None)
+    assert r.retencoes[0]["motivo"] == "identidade_do_item_divergente"
+    assert marcas(svc) == 0
+    browser.assert_called_once_with(
+        "https://www.planalto.gov.br/ccivil_03/_ato2019-2022/2022/decreto/d11129.htm", home=svc.home)
 
 
 @pytest.mark.parametrize("host", ["outro.invalid", "portaldalegislacao.presidencia.gov.br"])
