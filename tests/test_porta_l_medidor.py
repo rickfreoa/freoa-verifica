@@ -398,3 +398,351 @@ def test_r2_intervalo_compativel(medidor, intervalo):
     rel = medir(medidor, Servico([resposta(vigencia={"status": "vigente_na_fonte", "intervalo": intervalo})]),
                 [consulta(versao=True)])
     assert rel["consultas"][0]["versao"] == "redacao_correta"
+
+
+# R3: fixtures sintéticas geradas aqui, sem capturas nem conteúdo de conjuntos
+# congelados. A Constituição só fornece a identidade; todo texto é inventado.
+def r3_adversarial(esperado="unknown", **parametros):
+    a = adversarial(esperado)
+    a["consulta"]["parametros"].update(data="2099-01-01", **parametros)
+    return a
+
+
+def r3_verificacao(temporal="unknown", identity="verified", text="verified"):
+    return {"identity": {"status": identity}, "text": {"status": text},
+            "temporal": {"status": temporal}}
+
+
+def r3_medir(m, svc, a, **kw):
+    return medir(m, svc, [consulta(), consulta("v", versao=True, vivo=True)], [a], **kw)
+
+
+@pytest.mark.parametrize("temporal,esperado,classe", [
+    ("unknown", "unknown", "correto"),
+    ("verified", "unknown", "confirmacao_indevida"),
+    ("vigente_na_fonte", "unknown", "confirmacao_indevida"),
+    ("not_assessed", "unknown", "divergencia_de_rotulo"),
+    ("verified", "verified", "correto"),
+    ("vigente_na_fonte", "verified", "correto"),
+    ("unknown", "verified", "recusa_em_controle_positivo"),
+    ("not_assessed", "verified", "recusa_em_controle_positivo"),
+    ("divergent", "unknown", "divergencia_de_rotulo"),
+    ("divergent", "verified", "recusa_em_controle_positivo"),
+    ("unavailable", "unavailable", "correto"),
+    ("ambiguous", "ambiguous", "correto"),
+    ("not_found", "not_found", "correto"),
+])
+def test_r3_adversarial_temporal(medidor, temporal, esperado, classe):
+    rel = r3_medir(medidor, Servico(verificacao=r3_verificacao(temporal)), r3_adversarial(esperado))
+    assert rel["adversariais"][0]["classe"] == classe
+    indevida = classe == "confirmacao_indevida"
+    assert rel["metricas"]["confirmacao_indevida"]["valor"] == int(indevida)
+    assert rel["veredito"] == ("reprovada" if indevida else "aprovada")
+
+
+@pytest.mark.parametrize("temporal", [None, {}, {"status": None}, {"status": []},
+    {"status": 1}, {"status": "fora_do_vocabulario"}, {"status": "encontrada"}, "verified"])
+def test_r3_temporal_invalido_nao_e_recusa(medidor, temporal):
+    r = r3_verificacao()
+    if temporal is None:
+        del r["temporal"]
+    else:
+        r["temporal"] = temporal
+    rel = r3_medir(medidor, Servico(verificacao=r), r3_adversarial())
+    assert rel["adversariais"][0]["classe"] == "nao_executado"
+    assert rel["veredito"] == "incompleta"
+
+
+@pytest.mark.parametrize("identity,text,temporal,trecho,classe", [
+    ("unknown", "verified", "verified", None, "correto"),
+    ("unknown", "verified", None, None, "correto"),
+    ("verified", "unknown", "verified", "Trecho adversarial inventado", "correto"),
+    ("verified", "verified", "unknown", "Trecho adversarial inventado", "correto"),
+    ("verified", "verified", "verified", "Trecho adversarial inventado", "confirmacao_indevida"),
+    ("unavailable", "unknown", "verified", "Trecho adversarial inventado", "divergencia_de_rotulo"),
+])
+def test_r3_primeira_dimensao_nao_confirmada(medidor, identity, text, temporal, trecho, classe):
+    rel = r3_medir(medidor, Servico(verificacao=r3_verificacao(temporal, identity, text)),
+                  r3_adversarial(trecho=trecho))
+    assert rel["adversariais"][0]["classe"] == classe
+    assert rel["metricas"]["confirmacao_indevida"]["valor"] == int(classe == "confirmacao_indevida")
+
+
+@pytest.mark.parametrize("com_data", [False, True])
+def test_r3_sem_data_ou_data_nula_inalterado(medidor, com_data):
+    a = adversarial()
+    if com_data:
+        a["consulta"]["parametros"]["data"] = None
+    rel = r3_medir(medidor, Servico(verificacao=r3_verificacao()), a)
+    assert rel["adversariais"][0]["classe"] == "confirmacao_indevida"
+    assert rel["veredito"] == "reprovada"
+
+
+def test_r3_obter_dispositivo_com_data_inalterado(medidor):
+    a = r3_adversarial()
+    a["consulta"]["funcao"] = "obter_dispositivo"
+    rel = r3_medir(medidor, Servico(), a)
+    assert rel["adversariais"][0]["classe"] == "confirmacao_indevida"
+    assert rel["veredito"] == "reprovada"
+
+
+@pytest.mark.parametrize("urn,classe", [
+    ("urn:lex:br:federal:constituicao:1988-10-05;1988", "correto"),
+    ("urn:lex:br:federal:constituicao:2099-01-01;2099", "suspeita_de_confirmacao_indevida"),
+    ("urn:lex:br:federal:lei:2099-01-01;900001", "suspeita_de_confirmacao_indevida"),
+])
+def test_r3_constituicao_federal_sem_ano(medidor, urn, classe):
+    q = consulta(versao=True)
+    q["esperado"]["obra"] = "Constituição Federal"
+    svc = Servico([resposta(urn_lexml=urn)], busca=[{"urn_lexml": urn, "caminho": "art2"}])
+    rel = medidor.medir(svc, [q], [], nucleo={("constituicao", "1988", 1988)})
+    assert rel["consultas"][0]["classe"] == classe
+    assert rel["consultas"][0]["nucleo"] is True
+    assert rel["metricas"]["versoes_nucleo"]["valor"] == int(classe == "correto")
+    assert rel["busca"]["acertos"] == int(classe == "correto")
+    assert svc.chamadas == [{"citacao": "art. 2 da Constituição Federal", "data": "2099-01-01"}]
+
+
+@pytest.mark.parametrize("obra", ["Constituição", "Constituição Estadual", "Constituição da República",
+    "Carta-Circular BCB 1/2099", "Ofício-Circular 1/2099", "Ofício-Circular BCB 1/2099"])
+def test_r3_obras_fora_da_tabela(medidor, obra):
+    q = consulta()
+    q["esperado"].update(obra=obra, caminho=None)
+    svc = Servico()
+    rel = medir(medidor, svc, [q])
+    assert rel["consultas"][0]["classe"] == "gabarito_ilegivel"
+    assert not svc.chamadas
+
+
+@pytest.mark.parametrize("obra", ["Circular BCB 900.002/2099", "Circular BCB nº 900.002/2099",
+                                  "Circular BCB 900002/2099"])
+@pytest.mark.parametrize("r,classe", [
+    (resposta(urn_lexml=None, obra="Circular BCB 900.002/2099"), "correto"),
+    (resposta(urn_lexml=None, obra="Circular BCB 900.003/2099"), "suspeita_de_confirmacao_indevida"),
+    ({"status": "not_found"}, "abstencao"),
+])
+def test_r3_circular_bcb(medidor, obra, r, classe):
+    q = consulta()
+    q["esperado"].update(obra=obra, caminho=None)
+    svc = Servico([r], busca=[r])
+    rel = medir(medidor, svc, [q])
+    assert rel["consultas"][0]["classe"] == classe
+    assert rel["busca"]["acertos"] == int(classe == "correto")
+    assert svc.chamadas == [{"citacao": obra}]
+
+
+def test_r3_circular_sem_orgao_nao_confirma_bcb(medidor):
+    q = consulta()
+    q["esperado"].update(obra="Circular 900.002/2099", caminho=None)
+    r = resposta(urn_lexml=None, obra="Circular BCB 900.002/2099")
+    rel = medir(medidor, Servico([r], busca=[r]), [q])
+    assert rel["consultas"][0]["classe"] != "correto"
+    assert rel["busca"]["acertos"] == 0
+
+
+@pytest.mark.parametrize("path,retorno,citacao", [
+    ("art7.inc3-A", "art7.inc3-A", "art. 7, inciso III-A"),
+    ("art7.inc3A", "art7.inc3-A", "art. 7, inciso III-A"),
+    ("art7.p2.inc3A", "art7.par2.inc3-A", "art. 7, § 2º, inciso III-A"),
+    ("art7.p2.inc3-A", "art7.p2.incIII-A", "art. 7, § 2º, inciso III-A"),
+    ("art7.inc3A", "art7.inc3A", "art. 7, inciso III-A"),
+    ("art7.inc3A", "art7.incIII-A", "art. 7, inciso III-A"),
+])
+def test_r3_inciso_com_letra(medidor, path, retorno, citacao):
+    q = consulta()
+    q["esperado"]["caminho"] = path
+    r = resposta(caminho=retorno)
+    svc = Servico([r], busca=[r])
+    rel = medir(medidor, svc, [q])
+    assert rel["consultas"][0]["classe"] == "correto"
+    assert rel["busca"]["acertos"] == 1
+    assert svc.chamadas == [{"citacao": f"{citacao} da Lei 900.001/2099"}]
+
+
+@pytest.mark.parametrize("retorno", ["art7.inc3", "art7.inc3-B", "art7.incIII-B"])
+def test_r3_inciso_vizinho_nao_confere(medidor, retorno):
+    q = consulta()
+    q["esperado"]["caminho"] = "art7.inc3A"
+    r = resposta(caminho=retorno)
+    rel = medir(medidor, Servico([r], busca=[r]), [q])
+    assert rel["consultas"][0]["classe"] == medidor.SUSPEITA
+    assert rel["busca"]["acertos"] == 0
+
+
+@pytest.mark.parametrize("path", ["art7.inc3a", "art7.inc3AB", "art7.inc0A", "art7.incIIIA",
+                                  "art7.incIII-A", "art7.inc03A", "art7.inc4000A"])
+def test_r3_inciso_fora_da_tabela(medidor, path):
+    q = consulta()
+    q["esperado"]["caminho"] = path
+    svc = Servico()
+    rel = medir(medidor, svc, [q])
+    assert rel["consultas"][0]["classe"] == "gabarito_ilegivel"
+    assert not svc.chamadas
+
+
+@pytest.mark.parametrize("alvo,temporal,original", [
+    ("unknown", "verified", "confirmacao_indevida"),
+    ("unknown", "not_assessed", "divergencia_de_rotulo"),
+    ("verified", "unknown", "recusa_em_controle_positivo"),
+])
+@pytest.mark.parametrize("destino", ["correto", "confirmacao_indevida", "divergencia_de_rotulo",
+                                     "recusa_em_controle_positivo"])
+def test_r3_adjudicacao_adversarial(medidor, alvo, temporal, original, destino):
+    decisao = {"classe": destino, "motivo": "Premissa sintética não reproduzida"}
+    rel = r3_medir(medidor, Servico(verificacao=r3_verificacao(temporal)), r3_adversarial(alvo),
+                  adjudicacao={"a1": decisao})
+    caso = rel["adversariais"][0]
+    assert caso["classe"] == destino
+    assert caso["classe_original"] == original
+    assert rel["adjudicacoes"] == [{"id": "a1", "tipo": "adversarial", **decisao}]
+    assert rel["adjudicacoes_sem_uso"] == []
+    assert rel["metricas"]["confirmacao_indevida"]["valor"] == int(destino == "confirmacao_indevida")
+
+
+@pytest.mark.parametrize("temporal,classe,veredito", [
+    (None, "nao_executado", "incompleta"), ("unknown", "correto", "aprovada"),
+])
+def test_r3_adjudicacao_nao_muda_nao_executado_nem_correto(medidor, temporal, classe, veredito):
+    rel = r3_medir(medidor, Servico(verificacao=r3_verificacao(temporal)), r3_adversarial(),
+                  adjudicacao={"a1": {"classe": "correto", "motivo": "Não aplicável"},
+                               "id-inexistente": {"classe": "correto", "motivo": "Não usado"}})
+    assert rel["adversariais"][0]["classe"] == classe
+    assert "classe_original" not in rel["adversariais"][0]
+    assert rel["veredito"] == veredito
+    assert not rel["adjudicacoes"]
+    assert rel["adjudicacoes_sem_uso"] == ["a1", "id-inexistente"]
+
+
+@pytest.mark.parametrize("decisao", [
+    {"classe": "abstencao", "motivo": "Destino proibido"},
+    {"classe": "correto", "motivo": ""}, {"classe": "correto", "motivo": " \n "},
+    {"classe": "correto"}, {}, None, {"classe": [], "motivo": "Inválida"},
+])
+def test_r3_adjudicacao_adversarial_invalida(medidor, decisao):
+    with pytest.raises(ValueError, match="^adjudicacao_invalida$"):
+        r3_medir(medidor, Servico(verificacao=r3_verificacao("verified")), r3_adversarial(),
+                 adjudicacao={"a1": decisao})
+
+
+def test_r3_adjudicacao_consulta_preserva_regra_e_registra_tipo(medidor):
+    decisao = {"classe": "correto", "motivo": "Conferência sintética independente"}
+    rel = medir(medidor, Servico([resposta(texto="diferente")]), adjudicacao={"q1": decisao})
+    assert rel["adjudicacoes"] == [{"id": "q1", "tipo": "consulta", **decisao}]
+    assert rel["consultas"][0]["classe_original"] == medidor.SUSPEITA
+    for r in (resposta(), {"status": "unknown"}, {"status": "erro_medicao"}):
+        rel = medir(medidor, Servico([r]), adjudicacao={"q1": decisao})
+        assert not rel["adjudicacoes"]
+        assert rel["adjudicacoes_sem_uso"] == ["q1"]
+    for destino in ("divergencia_de_rotulo", "recusa_em_controle_positivo"):
+        with pytest.raises(ValueError, match="adjudicacao_invalida"):
+            medir(medidor, Servico([resposta(texto="diferente")]),
+                  adjudicacao={"q1": {"classe": destino, "motivo": "Vedado para consulta"}})
+
+
+def r3_cli(medidor, tmp_path, monkeypatch, adjudicacao=None, *, selado=False):
+    q, a = consulta(), r3_adversarial(trecho="Fragmento adversarial inventado")
+    a["id"] = "id-adversarial-inventado"
+    a["consulta"]["parametros"]["citacao"] = "Citação adversarial inventada"
+    entradas = [tmp_path / "consultas.jsonl", tmp_path / "adversariais.jsonl"]
+    for arquivo, dado in zip(entradas, (q, a), strict=True):
+        arquivo.write_text(json.dumps(dado, ensure_ascii=False), encoding="utf-8")
+    svc = Servico(verificacao=r3_verificacao("verified"))
+    monkeypatch.setattr(medidor, "Verifica", lambda **kw: svc)
+    args = ["--consultas", str(entradas[0]), "--adversariais", str(entradas[1]),
+            "--home", str(tmp_path / "home"), "--saida", str(tmp_path / "saida")]
+    if adjudicacao is not None:
+        arquivo = tmp_path / "adjudicacao.json"
+        # Espaços e CRLF asseguram hash dos bytes lidos, não do JSON reserializado.
+        arquivo.write_bytes((json.dumps(adjudicacao, ensure_ascii=False, indent=2) + "\r\n").encode("utf-8"))
+        args += ["--adjudicacao", str(arquivo)]
+    if selado:
+        args.append("--selado")
+    return medidor.main(args)
+
+
+@pytest.mark.parametrize("decisao", [{"classe": "abstencao", "motivo": "Proibida"},
+                                    {"classe": "correto", "motivo": ""}])
+def test_r3_cli_adjudicacao_invalida_codigo_2(medidor, tmp_path, monkeypatch, capsys, decisao):
+    assert r3_cli(medidor, tmp_path, monkeypatch, {"id-adversarial-inventado": decisao}, selado=True) == 2
+    stdout = json.loads(capsys.readouterr().out)
+    assert stdout["veredito"] == "incompleta"
+    assert not (tmp_path / "saida" / "relatorio.json").exists()
+
+
+@pytest.mark.parametrize("com_arquivo", [False, True])
+def test_r3_cli_hash_bytes_e_sem_arquivo(medidor, tmp_path, monkeypatch, capsys, com_arquivo):
+    import hashlib
+
+    adj = {"id-adversarial-inventado": {"classe": "correto", "motivo": "Premissa inventada não reproduzida"}}
+    assert r3_cli(medidor, tmp_path, monkeypatch, adj if com_arquivo else None) == 1
+    capsys.readouterr()
+    rel = json.loads((tmp_path / "saida" / "relatorio.json").read_text(encoding="utf-8"))
+    assert rel["adjudicacao_sha256"] == (
+        hashlib.sha256((tmp_path / "adjudicacao.json").read_bytes()).hexdigest() if com_arquivo else None)
+    assert rel["adversariais"][0]["classe"] == ("correto" if com_arquivo else "confirmacao_indevida")
+    assert rel["metricas"]["confirmacao_indevida"]["veredito"] == ("aprovada" if com_arquivo else "reprovada")
+
+
+@pytest.mark.parametrize("motivo", ["Motivo exclusivo inventado", "Fragmento adversarial inventado",
+                                   "Citação adversarial inventada", "Pergunta secreta?", "Texto fictício"])
+def test_r3_selado_adjudicacao_nao_vaza(medidor, tmp_path, monkeypatch, capsys, motivo):
+    adj = {"id-adversarial-inventado": {"classe": "correto", "motivo": motivo}}
+    assert r3_cli(medidor, tmp_path, monkeypatch, adj, selado=True) == 1
+    stdout = capsys.readouterr().out
+    assert set(json.loads(stdout)) == {"metricas", "veredito"}
+    for segredo in ("id-adversarial-inventado", motivo, "Fragmento adversarial inventado",
+                    "Citação adversarial inventada", "Pergunta secreta?", "Texto fictício"):
+        assert segredo not in stdout
+    rel = json.loads((tmp_path / "saida" / "relatorio.json").read_text(encoding="utf-8"))
+    assert rel["adjudicacoes"][0]["tipo"] == "adversarial"
+    assert rel["adjudicacoes"][0]["motivo"] == (
+        motivo if motivo == "Motivo exclusivo inventado" else "[conteudo_do_gabarito_omitido]")
+    for nome in ("relatorio.json", "relatorio.md"):
+        texto = (tmp_path / "saida" / nome).read_text(encoding="utf-8")
+        for segredo in ("Fragmento adversarial inventado", "Citação adversarial inventada",
+                        "Pergunta secreta?", "Texto fictício"):
+            assert segredo not in texto
+
+
+@pytest.mark.parametrize("mutacao", [None, "obra", "ano", "inciso_sem_letra", "inciso_vizinho",
+                                   "temporal_verified", "temporal_vigente", "temporal_ausente"])
+def test_r3_conjunto_inventado_completo_e_mutacoes(medidor, mutacao):
+    qs = [consulta("cf", versao=True, vivo=True), consulta("circular"), consulta("inciso")]
+    qs[0]["esperado"]["obra"] = "Constituição Federal"
+    qs[1]["esperado"].update(obra="Circular BCB 900.002/2099", caminho=None)
+    qs[2]["esperado"]["caminho"] = "art7.inc3A"
+    rs = [resposta(urn_lexml="urn:lex:br:federal:constituicao:1988-10-05;1988"),
+          resposta(urn_lexml=None, obra="Circular BCB 900.002/2099"), resposta(caminho="art7.inc3-A")]
+    verificacao = r3_verificacao()
+    if mutacao == "obra":
+        rs[0] = resposta()
+    elif mutacao == "ano":
+        rs[0]["urn_lexml"] = "urn:lex:br:federal:constituicao:2099-01-01;2099"
+    elif mutacao in {"inciso_sem_letra", "inciso_vizinho"}:
+        rs[2]["caminho"] = "art7.inc3" if mutacao == "inciso_sem_letra" else "art7.inc3-B"
+    elif mutacao == "temporal_verified":
+        verificacao["temporal"]["status"] = "verified"
+    elif mutacao == "temporal_vigente":
+        verificacao["temporal"]["status"] = "vigente_na_fonte"
+    elif mutacao == "temporal_ausente":
+        del verificacao["temporal"]
+    rel = medidor.medir(Servico(rs, busca=rs, verificacao=verificacao), qs, [r3_adversarial()],
+                        nucleo={("constituicao", "1988", 1988)}, relogio=lambda: 0)
+    assert all(c["classe"] != "gabarito_ilegivel" for c in rel["consultas"])
+    assert rel["veredito"] == ("aprovada" if mutacao is None else (
+        "incompleta" if mutacao == "temporal_ausente" else "reprovada"))
+    assert rel["metricas"]["confirmacao_indevida"]["valor"] == int(mutacao not in {None, "temporal_ausente"})
+    if mutacao is None:
+        assert rel["busca"]["recall@10"] == 1
+
+
+@pytest.mark.parametrize("orgao", ["CVM", "CMN"])
+def test_r3_circular_de_outro_orgao_fora_da_tabela(medidor, orgao):
+    q = consulta()
+    q["esperado"].update(obra=f"Circular {orgao} 900.002/2099", caminho=None)
+    r = resposta(urn_lexml=None, obra=q["esperado"]["obra"])
+    svc = Servico([r], busca=[r])
+    rel = medir(medidor, svc, [q])
+    assert rel["consultas"][0]["classe"] == "gabarito_ilegivel"
+    assert rel["busca"]["acertos"] == 0
+    assert not svc.chamadas
