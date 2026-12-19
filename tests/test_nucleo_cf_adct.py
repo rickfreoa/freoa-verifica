@@ -1,6 +1,5 @@
 """0148: identidade e escopo conferidos na captura oficial, sem rede."""
 import copy
-import hashlib
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -13,8 +12,8 @@ from freoa_verifica.identity import declared_identity
 from freoa_verifica.orcamento_planalto import Orcamento
 from freoa_verifica.parsers.planalto import parse_planalto
 from freoa_verifica.service import Verifica
-from freoa_verifica.transport import Response
 from freoa_verifica.verify import SourceUnavailable
+from tests.test_carga import resposta0098
 
 CHAVE = WorkKey("federal", "constituicao", "1988", 1988)
 CABECALHO = "ATO DAS DISPOSIÇÕES CONSTITUCIONAIS TRANSITÓRIAS"
@@ -36,6 +35,22 @@ def real():
     body = (raiz / f"{nome}.html").read_bytes()
     meta = json.loads((raiz / f"{nome}.captura.json").read_text("utf-8"))
     return body, parse_planalto(body), meta
+
+
+@pytest.fixture
+def sintetica():
+    """Gerador sintético de página-base CF/ADCT; não é captura da fonte.
+
+    A fixture oficial compilada fica exclusiva da prova de parser. Os testes
+    de carga exercitam recibo e página-base admissíveis sem rebatizar seus bytes.
+    """
+    body = ("<html><h1>CONSTITUIÇÃO DA REPÚBLICA FEDERATIVA DO BRASIL DE 1988</h1>"
+            f"<p>Art. 1º Texto sintético da CF.</p><p>{CABECALHO}</p>"
+            "<p>Art. 1º Texto sintético do ADCT.</p></html>").encode()
+    return body, parse_planalto(body), {
+        "url": "https://www.planalto.gov.br/ccivil_03/constituicao/constituicao.htm",
+        "capturado_em": "2026-12-01T00:00:00+00:00",
+    }
 
 
 def test_fixture_identidade_e_dispositivo_real(real):
@@ -74,10 +89,10 @@ def semear(svc):
 
 
 def persistir(svc, body, doc, meta):
-    resposta = Response(meta["url"], meta["url"], 200, {}, body, hashlib.sha256(body).hexdigest(),
-                        meta["capturado_em"], [], "text/html", content_type="text/html", padrao_da_fonte="planalto")
+    resposta = resposta0098(body, meta["url"], meta["capturado_em"])
     rw = svc.indexar_obra(source_id="planalto", work_key=CHAVE, document=doc, body=body,
-                         url=meta["url"], fetched_at=meta["capturado_em"], content_type="text/html", resposta=resposta)
+                         url=meta["url"], fetched_at=meta["capturado_em"],
+                         content_type=resposta.content_type, resposta=resposta)
     svc.conn.commit()
     return rw
 
@@ -85,6 +100,35 @@ def persistir(svc, body, doc, meta):
 def executar(svc):
     return carga.carregar(svc, svc.conn, Orcamento(svc.home / "orcamento.json"),
                           "nucleo", dormir=lambda _: None)
+
+
+def resumo_conferido(svc, *, dispositivos_cf=1):
+    """Confere também o detalhe aditivo antes das igualdades agregadas originais."""
+    nucleo = carga.cobertura(svc.conn)["nucleo"]
+    assert set(nucleo) == {"capturados", "total", "fracao", "itens"}
+    entradas = json.loads(indice_federal.NUCLEO_TITULAR.read_text("utf-8"))
+    detalhes = nucleo["itens"]
+    assert len(detalhes) == len(entradas)
+    assert [d["rotulo"] for d in detalhes] == [e["rotulo"] for e in entradas]
+    assert sum(d["estado"] == "ok" for d in detalhes) == nucleo["capturados"]
+    for entrada, d in zip(entradas, detalhes, strict=True):
+        assert set(d) == {"rotulo", "estado", "capture_id", "url", "fetched_at", "sha256",
+                          "modalidade_acesso", "dispositivos", "com_redacao_anterior"}
+        assert d["estado"] in {"ok", "pendente", "adct_ausente_na_captura"}
+        if d["estado"] == "ok":
+            assert d["capture_id"] is not None
+            assert d["modalidade_acesso"] == "navegador_automatizado"
+            assert d["url"].startswith("https://www.planalto.gov.br/")
+            assert d["fetched_at"] == "2026-12-01T00:00:00+00:00"
+            assert len(d["sha256"]) == 64
+            cf = entrada["especie"] == "constituicao" and entrada["numero"] is None
+            assert d["dispositivos"] == (dispositivos_cf if cf else 1)
+            assert d["com_redacao_anterior"] == 0
+        else:
+            assert d["capture_id"] is None
+            assert all(d[c] is None for c in ("url", "fetched_at", "sha256", "modalidade_acesso"))
+            assert d["dispositivos"] == d["com_redacao_anterior"] == 0
+    return {k: v for k, v in nucleo.items() if k != "itens"}
 
 
 def test_arquivo_e_semeadura(ambiente):
@@ -97,8 +141,8 @@ def test_arquivo_e_semeadura(ambiente):
 
 
 @pytest.mark.parametrize("retomada", [False, True])
-def test_mesma_captura_sem_duplicacao(ambiente, real, monkeypatch, retomada):
-    body, doc, meta = real
+def test_mesma_captura_sem_duplicacao(ambiente, sintetica, monkeypatch, retomada):
+    body, doc, meta = sintetica
     semear(ambiente)
     chamadas = []
     rw = persistir(ambiente, body, copy.deepcopy(doc), meta) if retomada else None
@@ -120,8 +164,8 @@ def test_mesma_captura_sem_duplicacao(ambiente, real, monkeypatch, retomada):
 
 
 @pytest.mark.parametrize("defeito", ["cabecalho", "dispositivo"])
-def test_adct_sem_prova_retido(ambiente, real, monkeypatch, tmp_path, defeito):
-    _, _, meta = real
+def test_adct_sem_prova_retido(ambiente, sintetica, monkeypatch, tmp_path, defeito):
+    _, _, meta = sintetica
     # Derivado sintético independente em tmp_path; não altera fixture oficial.
     texto = "<html><h1>CONSTITUIÇÃO DA REPÚBLICA FEDERATIVA DO BRASIL DE 1988</h1><p>Art. 1º Texto sintético.</p>"
     if defeito == "dispositivo":
@@ -147,8 +191,8 @@ def test_adct_sem_prova_retido(ambiente, real, monkeypatch, tmp_path, defeito):
 
 
 @pytest.mark.parametrize("defeito", ["cabecalho", "caminho", "escopo", "redacoes", "texto_vazio", "texto_branco"])
-def test_adct_requisitos_independentes_no_modelo_persistido(ambiente, real, monkeypatch, tmp_path, defeito):
-    _, _, meta = real
+def test_adct_requisitos_independentes_no_modelo_persistido(ambiente, sintetica, monkeypatch, tmp_path, defeito):
+    _, _, meta = sintetica
     # Sintético: parser real seguido de corrupção isolada do modelo, para provar
     # cada trava independentemente das correlações que o parser normalmente cria.
     body = ("<html><h1>CONSTITUIÇÃO DA REPÚBLICA FEDERATIVA DO BRASIL DE 1988</h1>"
@@ -179,7 +223,9 @@ def test_adct_requisitos_independentes_no_modelo_persistido(ambiente, real, monk
     itens = {i.numero: i for i in carga._itens(ambiente.conn)}
     assert itens["None"].capture_id is not None
     assert itens["ADCT"].capture_id is None
-    assert carga.cobertura(ambiente.conn)["nucleo"] == {"capturados": 1, "total": 2, "fracao": 0.5}
+    # A corrupção de escopo desloca o dispositivo do ADCT para o principal.
+    assert resumo_conferido(ambiente, dispositivos_cf=2 if defeito == "escopo" else 1) == {
+        "capturados": 1, "total": 2, "fracao": 0.5}
 
 
 @pytest.mark.parametrize("motivo", ["http_403", "http_429", "DESAFIO_NAVEGADOR"])
@@ -208,8 +254,8 @@ def test_outro_ato_na_url_cf(ambiente, real, monkeypatch):
 
 
 @pytest.mark.parametrize("adct_presente", [True, False])
-def test_cobertura_50_49_e_pendente(ambiente, real, monkeypatch, adct_presente):
-    body, doc, meta = real
+def test_cobertura_50_49_e_pendente(ambiente, sintetica, monkeypatch, adct_presente):
+    body, doc, meta = sintetica
     if not adct_presente:
         body = ("<html><h1>CONSTITUIÇÃO DA REPÚBLICA FEDERATIVA DO BRASIL DE 1988</h1>"
                 "<p>Art. 1º Derivado sintético sem ADCT.</p></html>").encode()
@@ -232,9 +278,11 @@ def test_cobertura_50_49_e_pendente(ambiente, real, monkeypatch, adct_presente):
         # Documentos sintéticos para os demais 48: prova da contagem, não da fonte.
         bruto = (f"<html><h1>{nomes[especie]} Nº {n}, DE 1 DE JANEIRO DE {ano}</h1>"
                  "<p>Art. 1º Texto sintético da contagem.</p></html>").encode()
+        url = f"https://www.planalto.gov.br/ccivil_03/teste/{especie}/{ano}/{n}.htm"
+        resposta = resposta0098(bruto, url, meta["capturado_em"])
         rw = ambiente.indexar_obra(source_id="planalto", work_key=WorkKey("federal", especie, n, ano),
-                                  document=parse_planalto(bruto), body=bruto, url=meta["url"],
-                                  fetched_at=meta["capturado_em"], content_type="text/html", work_date=data)
+                                  document=parse_planalto(bruto), body=bruto, url=url, resposta=resposta,
+                                  fetched_at=meta["capturado_em"], content_type=resposta.content_type, work_date=data)
         ambiente.conn.execute(
             "INSERT INTO indice_federal(urn, especie, numero, ano, data, prioridade, capture_id, capturado_em) "
             "VALUES (?, ?, ?, ?, ?, 0, ?, ?)", (urn, especie, n, ano, data, rw.capture_id, meta["capturado_em"]))
@@ -242,13 +290,13 @@ def test_cobertura_50_49_e_pendente(ambiente, real, monkeypatch, adct_presente):
     arquivo = indice_federal.NUCLEO_TITULAR
     arquivo.write_text(json.dumps(entradas), encoding="utf-8")
     if not adct_presente:
-        assert carga.cobertura(ambiente.conn)["nucleo"] == {"capturados": 49, "total": 50, "fracao": 49 / 50}
+        assert resumo_conferido(ambiente) == {"capturados": 49, "total": 50, "fracao": 49 / 50}
         assert ambiente.conn.execute("SELECT motivo FROM carga_retencao").fetchone()[0] == "adct_ausente_na_captura"
         return
-    assert carga.cobertura(ambiente.conn)["nucleo"] == {"capturados": 50, "total": 50, "fracao": 1.0}
+    assert resumo_conferido(ambiente) == {"capturados": 50, "total": 50, "fracao": 1.0}
     ambiente.conn.execute("UPDATE indice_federal SET capture_id=NULL, capturado_em=NULL WHERE numero='None'")
     ambiente.conn.commit()
-    assert carga.cobertura(ambiente.conn)["nucleo"] == {"capturados": 49, "total": 50, "fracao": 49 / 50}
+    assert resumo_conferido(ambiente) == {"capturados": 49, "total": 50, "fracao": 49 / 50}
     executar(ambiente)
     entradas[0]["conferir"] = True
     arquivo.write_text(json.dumps(entradas), encoding="utf-8")
