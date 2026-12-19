@@ -140,6 +140,54 @@ def test_sem_pagina_base_nao_pede_compilada(con, monkeypatch):
                             "https://www.planalto.gov.br/ccivil_03/leis/l1compilado.htm"]))
 
 
+@pytest.mark.parametrize("prefixo", ["leis/l6404", "constituicao/constituicao"])
+@pytest.mark.parametrize("sufixo", [
+    "comp%69lada.htm", "compilad%61.htm", "compilada%2ehtm",
+    "comp%69lado.htm", "compilad%6f.htm", "compilado%2Ehtm",
+    "%43oMpIlAdA.HtM", "%63OMPILADO.HTM",
+    "".join(f"%{ord(c):02x}" for c in "compilada.htm"),
+    "".join(f"%{ord(c):02X}" for c in "compilado.htm"),
+])
+def test_compilada_codificada_nao_chega_ao_transporte(con, monkeypatch, prefixo, sufixo):
+    monkeypatch.setattr(t, "capturar_navegador", lambda *a, **kw: pytest.fail("pediu compilada"))
+    url = f"https://www.planalto.gov.br/ccivil_03/{prefixo}{sufixo}"
+    with pytest.raises(Unavailable, match="^pagina_base_sem_candidata$"):
+        con.fetch(candidata([url]))
+
+
+@pytest.mark.parametrize("status", [403, 429])
+@pytest.mark.parametrize("operacao", ["health", "fetch_sucessivos"])
+def test_recusa_observada_bloqueia_sondas_da_operacao(con, monkeypatch, status, operacao):
+    from freoa_verifica.connectors.guarda import da_chamada
+
+    chamadas = []
+    def executar(url, **kw):
+        chamadas.append(url)
+        ad = adapter()
+        try:
+            ad.perfil = n.perfil_para(url)
+            ad.sessao.perfil = ad.perfil.porta
+            ad.abrir_navegacao(url, "cdp")
+            request(ad, url=url)
+            entregar(ad, status=status)
+            return ad.resultado()
+        finally:
+            ad.descartar()
+    monkeypatch.setattr(n, "executar", executar)
+    primeira = "https://www.planalto.gov.br/ccivil_03/leis/l6404consol.htm"
+    with da_chamada():
+        if operacao == "health":
+            report = con.health()
+            assert len(report.probes) == 3
+            assert all(probe.status == "unavailable" for probe in report.probes)
+            assert all(probe.detail == f"http_{status}" for probe in report.probes)
+        else:
+            for chave in ["LEI:6404:1976", "CF:1988", "DECRETO:11129:2022"]:
+                with pytest.raises(Unavailable, match=f"^http_{status}$"):
+                    con.fetch(con.resolve(chave))
+    assert chamadas == [primeira]
+
+
 def test_candidata_malformada_so_e_avaliada_na_sua_vez(con, monkeypatch):
     chamadas = []
     def capturar(url, **kw):

@@ -18,7 +18,8 @@ Falhas de integridade, correlação ou metadados conservam suas recusas própria
 
 No modo navegador, o conector percorre, na ordem declarada, até quatro URLs
 distintas da obra, excluindo caminhos terminados em `compilado.htm` ou
-`compilada.htm` (sem distinção de caixa). Só `http_404` e `http_410` autorizam
+`compilada.htm` (sem distinção de caixa, após a canonicalização percentual
+do caminho usada pelo transporte). Só `http_404` e `http_410` autorizam
 passar à próxima candidata, conforme 0058. Qualquer outro desfecho encerra.
 Se todas as tentadas estiverem ausentes, retorna `http_404`; sem página-base,
 retorna `pagina_base_sem_candidata`. Compilada nunca substitui página-base.
@@ -26,6 +27,13 @@ retorna `pagina_base_sem_candidata`. Compilada nunca substitui página-base.
 Cada tentativa conserva validação da URL, guarda de execução, robots e taxa
 do transporte. Não há repetição de URL, troca de identidade ou fallback HTTP.
 O laço de obtenção HTTP direto permanece inalterado.
+
+Na rota 0098, `http_403` e `http_429` recebem a categoria
+`recusa_identificado`: a guarda existente bloqueia o host pelo restante da
+operação, inclusive entre sondas de `health()` e chamadas aninhadas para
+obras distintas. Os motivos próprios são preservados. Desafio mantém a
+categoria `ambiental_desafio` e o mesmo bloqueio. O bloqueio dura a execução
+da guarda; não cria estado persistente nem altera os disjuntores da carga.
 
 ## Candidatas
 

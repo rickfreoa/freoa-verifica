@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from freoa_verifica.connectors.base import (
     Candidate,
@@ -21,7 +22,7 @@ from freoa_verifica.connectors.httputil import connector_fetch
 from freoa_verifica.identidade_http import UA_POR_CONECTOR
 from freoa_verifica.parsers.planalto import parse_planalto
 from freoa_verifica.texto_resposta import texto_do_response
-from freoa_verifica.transport import HTTPStatusError, Response
+from freoa_verifica.transport import HTTPStatusError, Response, _percent_canonico
 
 _BASE = "https://www.planalto.gov.br"
 _URLS_PATH = Path(__file__).with_name("planalto_urls.json")
@@ -54,6 +55,15 @@ def _load_known_urls() -> dict[str, list[str]]:
 
 
 KNOWN_URLS = _load_known_urls()
+
+
+def _pagina_compilada(url: str) -> bool:
+    try:
+        caminho = urlsplit(url).path
+    except ValueError:
+        # A candidata inválida será recusada por validar_url na sua vez.
+        return False
+    return _percent_canonico(caminho).lower().endswith(("compilado.htm", "compilada.htm"))
 
 
 def work_key(tipo: str, numero: int | str, ano: int | str | None = None) -> str:
@@ -295,13 +305,12 @@ class PlanaltoConnector(Connector):
             raise Unavailable(str(exc), "resposta_inesperada") from None
         if navegador:
             # 0058/0098: só ausência permite passar à próxima página-base.
-            from urllib.parse import urlsplit
             from freoa_verifica.connectors.guarda import ativa
             urls = list(candidate.metadata.get("urls") or [])
             if candidate.url and candidate.url not in urls:
                 urls.insert(0, candidate.url)
             urls = list(dict.fromkeys(
-                u for u in urls if not u.lower().endswith(("compilado.htm", "compilada.htm"))
+                u for u in urls if not _pagina_compilada(u)
             ))[:4]
             if not urls:
                 raise Unavailable("pagina_base_sem_candidata")

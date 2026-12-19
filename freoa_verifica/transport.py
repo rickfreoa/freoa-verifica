@@ -548,6 +548,10 @@ def capturar_navegador(url: str, *, home: Path | None = None) -> Response:
         if not re.fullmatch(r"[A-Za-z0-9_]{1,96}", motivo):
             motivo = "RESPOSTA_NAVEGADOR_INESPERADA"
         categoria = "ambiental_desafio" if motivo == "DESAFIO_NAVEGADOR" else "resposta_inesperada"
+        if motivo in {"http_403", "http_429"}:
+            # 0098: recusa ao navegador identificado bloqueia a fonte na operação,
+            # inclusive entre sondas e obras distintas sob a mesma guarda.
+            categoria = "recusa_identificado"
         evidencia = {"modo": "navegador_automatizado"}
         if isinstance(exc, TransportError) and re.fullmatch(r"[A-Z][A-Z0-9_]{0,95}", str(exc)):
             evidencia["codigo_interno"] = str(exc)
