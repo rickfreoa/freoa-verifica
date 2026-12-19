@@ -82,6 +82,10 @@ def _filho_do_parser(args: tuple) -> bool:
     """
     try:
         argv = args[1]
+        # Windows deixa executable=None quando CreateProcess infere o executável
+        # da linha de comando. Um override explícito nunca é inferido de argv[0].
+        if args[0] != sys.executable and not (args[0] is None and isinstance(argv, str)):
+            return False
         prefixo = [sys.executable, "-P", "-m", PARSER_ISOLADO]
         if isinstance(argv, str):
             return argv.startswith(subprocess.list2cmdline(prefixo) + " ")

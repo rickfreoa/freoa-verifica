@@ -648,13 +648,25 @@ def test_gancho_admite_so_o_filho_do_parser_isolado():
     assert not sc._filho_do_parser(())
 
 
-def test_ponta_a_ponta_com_metadados_validos_executa_o_parser_isolado(tmp_path, capsys):
+def test_ponta_a_ponta_com_metadados_validos_executa_o_parser_isolado(tmp_path, capsys, monkeypatch):
+    from freoa_verifica.parsers import isolated
+
+    parse_real = isolated.parse_isolated
+    analisados = []
+
+    def observar(profile, data, *args, **kwargs):
+        doc = parse_real(profile, data, *args, **kwargs)
+        analisados.append((profile, data, doc))
+        return doc
+
+    monkeypatch.setattr(isolated, "parse_isolated", observar)
     uuid = "0123abcd-0123-4abc-8def-0123456789ab"
     meta = {"legislationIdentifier": "urn:lex:br:federal:lei:2099-01-01;99999", "name": "Lei fictícia",
             "abstract": f"Ementa inventada {ROTULO}",
             "encoding": [{"version": "Current", "name": "texto", "inLanguage": "pt",
                           "contentUrl": f"https://normas.leg.br/api/binario/{uuid}/texto"}]}
-    html = f"<html><body><!-- {ROTULO} --><h1>LEI Nº 99.999, DE 1º DE JANEIRO DE 2099.</h1><p>Art. 1º Texto inventado.</p></body></html>"
+    html = (f"<html><body><!-- {ROTULO} --><h1>LEI Nº 99.999, DE 1º DE JANEIRO DE 2099.</h1>"
+            "<p>Art. 1º Texto inventado.</p><p>Brasília, 1 de janeiro de 2099.</p></body></html>")
 
     def m(r):
         r["fixture"]["recursos"] = [
@@ -664,6 +676,62 @@ def test_ponta_a_ponta_com_metadados_validos_executa_o_parser_isolado(tmp_path, 
 
     rc, out = rodar(tmp_path, capsys, regs=[registro(m=m)])
     rec = recibo_de(tmp_path)
+    assert len(analisados) == 1, "parser_sem_sucesso: nenhuma análise única"
+    profile, entrada, doc = analisados[0]
+    assert profile == "normas_leg" and entrada == html
+    assert doc.parser_version != "0" and not doc.quarantined, "parser_sem_sucesso: falha local"
+    assert {p.path for p in doc.provisions} == {"art1", "art1.caput"}
+    for path in ("art1", "art1.caput"):
+        assert doc.current_text(path) == "Art. 1º Texto inventado."
     assert rec["tentativas_de_rede"] == [] and rec["estado"] == "servido", (rec["requisicoes"], rec["recursos_nao_pedidos"])
-    assert rec["recursos"][2]["vezes_servido"] >= 1  # o texto foi pedido; o parser isolado rodou sem a guarda barrar
+    assert rec["recursos"][2]["vezes_servido"] >= 1
     assert rc == 0 and rec["classe_do_medidor"]
+
+
+@pytest.mark.parametrize("como_texto", [False, True])
+@pytest.mark.parametrize("executavel", ["outro-python.exe", "where.exe", "", b"python"])
+def test_gancho_recusa_executavel_divergente(como_texto, executavel):
+    import sys
+
+    argv = [sys.executable, "-P", "-m", sc.PARSER_ISOLADO, "normas_leg"]
+    if como_texto:
+        argv = subprocess.list2cmdline(argv)
+    with sc.Guarda() as guarda, pytest.raises(sc.RedeBloqueada):
+        sc._gancho("subprocess.Popen", (executavel, argv, None, None))
+    assert guarda.tentativas == ["subprocess.Popen"]
+
+
+def test_gancho_recusa_executavel_substituido_no_popen():
+    import sys
+
+    argv = [sys.executable, "-P", "-m", sc.PARSER_ISOLADO, "normas_leg"]
+    executavel = str(Path(os.environ["SystemRoot"]) / "System32" / "where.exe") if os.name == "nt" else "/bin/echo"
+    with sc.Guarda() as guarda, pytest.raises(sc.RedeBloqueada):
+        subprocess.run(argv, executable=executavel, capture_output=True, check=False)
+    assert guarda.tentativas == ["subprocess.Popen"]
+
+
+@pytest.mark.parametrize("mutacao", ["popen", "parse_isolated"])
+def test_regressao_do_parser_detecta_falha_local(tmp_path, capsys, monkeypatch, mutacao):
+    from freoa_verifica.parsers import isolated
+
+    original = subprocess.Popen
+    impedidos = []
+
+    def impedir_popen(argv, *args, **kwargs):
+        if argv[1:5] == ["-P", "-m", sc.PARSER_ISOLADO, "normas_leg"]:
+            impedidos.append(mutacao)
+            raise OSError("criacao impedida pelo teste")
+        return original(argv, *args, **kwargs)
+
+    def falhar_parser(profile, *args, **kwargs):
+        impedidos.append(mutacao)
+        return isolated._failure(profile, "criacao_processo")
+
+    if mutacao == "popen":
+        monkeypatch.setattr(subprocess, "Popen", impedir_popen)
+    else:
+        monkeypatch.setattr(isolated, "parse_isolated", falhar_parser)
+    with pytest.raises(AssertionError, match="parser_sem_sucesso"):
+        test_ponta_a_ponta_com_metadados_validos_executa_o_parser_isolado(tmp_path, capsys, monkeypatch)
+    assert impedidos == [mutacao]

@@ -32,7 +32,12 @@ Faltava o instrumento que faz os bytes chegarem ao produto.
   autoteste que falha fechado, barra soquete de rede, resolução de nomes, `http.client` e processos
   filhos, com uma única exceção: o filho do parser isolado do produto (`python -P -m
   freoa_verifica.parsers.isolated <perfil> ...`, em lista ou, no Windows, em linha de comando), que não tem rede e
-  roda com limites; sem ele a medição do produto inteiro não chega ao parser. Tentativa de rede real: estado `rede_tentada`, código 3. `transport.capturar_navegador` e
+  roda com limites; sem ele a medição do produto inteiro não chega ao parser. O executável efetivo do
+  evento deve ser `sys.executable`; aceita-se `None` apenas com linha de comando, quando o Windows
+  o infere do prefixo validado. Um override divergente é barrado mesmo com argumentos de parser.
+  A regressão exige análise bem-sucedida do texto inventado, com os dispositivos extraídos, e detecta
+  tanto a criação impedida do subprocesso como a falha local retornada pelo parser, sem exigir `verified`.
+  Tentativa de rede real: estado `rede_tentada`, código 3. `transport.capturar_navegador` e
   `transport.capturar_assistida` falham fechado e ficam registradas como `navegador_pedido`.
 - R5. **Os bytes chegam pelo transporte.** São substituídos só `validate_url` (que continua chamando
   `validate_reference`) e `PinnedHTTPSConnection` (conexão em memória). É proibido substituir
