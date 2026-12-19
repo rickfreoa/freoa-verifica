@@ -1039,11 +1039,13 @@ class AdaptadorNavegador(AdaptadorCDP):
             or "redirectedRequestId" in p or "responseErrorReason" in p
             or type(p.get("responseStatusCode")) is not int
             or not 100 <= p["responseStatusCode"] <= 599
-            or 300 <= p["responseStatusCode"] <= 399
             or not isinstance(p.get("responseHeaders"), list)
         ):
             raise a.RecusaSessao("CORRELACAO_FETCH_NAVEGADOR_INVALIDA")
         headers_hash, cookies_hash, _ = _prova_headers_fetch((h["name"], h["value"]) for h in p["responseHeaders"])
+        if 300 <= p["responseStatusCode"] <= 399:
+            # Resposta observada e correlacionada; não ler nem seguir redirect.
+            raise a.RecusaSessao("STATUS_NAVEGADOR_RECUSADO")
         self._reter(1024)
         f = self.resposta_fetch = _RespostaFetch(curso.chave, p["requestId"], p["responseStatusCode"], headers_hash, cookies_hash)
         self._conferir_fetch()
@@ -1250,7 +1252,16 @@ class AdaptadorNavegador(AdaptadorCDP):
             if cursos and getattr(cursos[-1].porta, "_erro_desafio", None):
                 motivo = "DESAFIO_NAVEGADOR"
             else:
-                motivo = "STATUS_NAVEGADOR_RECUSADO"
+                # A porta conserva o status da resposta conferida mesmo após
+                # descartar os bytes. Nunca inferir do texto da exceção ou URL.
+                status = cursos[-1].porta._erro_status if cursos else None
+                motivo = (f"HTTP_{status}" if status in {404, 410, 403, 429}
+                          and url == self.url_navegacao and urlsplit(url).path != "/robots.txt"
+                          else "STATUS_NAVEGADOR_RECUSADO")
+                if status in {403, 429} and url == self.url_navegacao and urlsplit(url).path == "/robots.txt":
+                    # Preservar a recusa administrativa para a guarda sem
+                    # confundi-la com o status do documento solicitado.
+                    motivo = f"ROBOTS_HTTP_{status}"
         return super()._recusar(url, codigo, motivo)
 
     def _evento_validado(self, curso, metodo, dados):

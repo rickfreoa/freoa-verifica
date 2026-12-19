@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from freoa_verifica.connectors.base import (
     Candidate,
@@ -21,7 +22,7 @@ from freoa_verifica.connectors.httputil import connector_fetch
 from freoa_verifica.identidade_http import UA_POR_CONECTOR
 from freoa_verifica.parsers.planalto import parse_planalto
 from freoa_verifica.texto_resposta import texto_do_response
-from freoa_verifica.transport import HTTPStatusError, Response
+from freoa_verifica.transport import HTTPStatusError, Response, _percent_canonico
 
 _BASE = "https://www.planalto.gov.br"
 _URLS_PATH = Path(__file__).with_name("planalto_urls.json")
@@ -54,6 +55,15 @@ def _load_known_urls() -> dict[str, list[str]]:
 
 
 KNOWN_URLS = _load_known_urls()
+
+
+def _pagina_compilada(url: str) -> bool:
+    try:
+        caminho = urlsplit(url).path
+    except ValueError:
+        # A candidata inválida será recusada por validar_url na sua vez.
+        return False
+    return _percent_canonico(caminho).lower().endswith(("compilado.htm", "compilada.htm"))
 
 
 def work_key(tipo: str, numero: int | str, ano: int | str | None = None) -> str:
@@ -119,6 +129,9 @@ def generate_lei_urls(numero: int, ano: int) -> list[str]:
             for suffix in ("compilada", "compilado", ""):
                 stem = f"l{n}{suffix}" if suffix else f"l{n}"
                 add(f"/ccivil_03/_ato{faixa}/{ano}/lei/{stem}.htm")
+            if ano == 2004:
+                dotted = f"{n[:-3]}.{n[-3:]}" if len(n) > 3 else n
+                add(f"/ccivil_03/_ato{faixa}/{ano}/lei/l{dotted}.htm")
     return urls
 
 
@@ -152,6 +165,13 @@ def urls_for_work(tipo: str, numero: int | str, ano: int | str | None = None) ->
                 known.append(f"{_BASE}/ccivil_03/_Ato{faixa}/{ano}/Mpv/{stem}.htm")
         else:
             known.append(f"{_BASE}/ccivil_03/MPV/{n}.htm")
+    elif tipo_u == "DECRETO" and ano is not None and int(ano) >= 2019:
+        inicio = 2019 + ((int(ano) - 2019) // 4) * 4
+        faixa = f"{inicio}-{inicio + 3}"
+        n = str(numero).replace(".", "")
+        u = f"{_BASE}/ccivil_03/_ato{faixa}/{ano}/decreto/d{n}.htm"
+        if u not in known:
+            known.append(u)
     elif key == "CF:1988":
         for u in (
             f"{_BASE}/ccivil_03/constituicao/constituicaocompilado.htm",
@@ -202,7 +222,8 @@ class PlanaltoConnector(Connector):
             urls = generate_lei_urls(999999, 2026)
             from freoa_verifica.assistida.automatizada import config_ler
             if config_ler(self.home):
-                self.fetch(Candidate(self.id, "sonda_negativa", "sonda negativa", urls[0]))
+                self.fetch(Candidate(self.id, "sonda_negativa", "sonda negativa", urls[0],
+                                     metadata={"urls": urls}))
             else:
                 connector_fetch(
                     urls[0], hosts=self.hosts, path_prefixes=self.path_prefixes,
@@ -283,29 +304,41 @@ class PlanaltoConnector(Connector):
         except RecusaSessao as exc:
             raise Unavailable(str(exc), "resposta_inesperada") from None
         if navegador:
-            # A fonte declara a rota ANTES de tentar obter. Não há fallback.
-            if not candidate.url:
-                raise Unavailable("sem_url")
-            from urllib.parse import urlsplit
+            # 0058/0098: só ausência permite passar à próxima página-base.
             from freoa_verifica.connectors.guarda import ativa
-            if urlsplit(candidate.url).hostname == "portaldalegislacao.presidencia.gov.br":
-                raise Unavailable("NPL_FORA_DO_CONECTOR", "resposta_inesperada")
-            try:
-                validar_url(candidate.url)
-            except RecusaSessao as exc:
-                raise Unavailable(str(exc), "resposta_inesperada") from None
+            urls = list(candidate.metadata.get("urls") or [])
+            if candidate.url and candidate.url not in urls:
+                urls.insert(0, candidate.url)
+            urls = list(dict.fromkeys(
+                u for u in urls if not _pagina_compilada(u)
+            ))[:4]
+            if not urls:
+                raise Unavailable("pagina_base_sem_candidata")
             guarda = ativa()
-            resp = guarda.executar(
-                "GET", candidate.url, None, cacheavel=True,
-                baixar=lambda: transport.capturar_navegador(candidate.url, home=self.home),
-                revalidar=lambda resp: transport.revalidar_captura(
-                    resp, allowed_hosts=frozenset({urlsplit(candidate.url).hostname}),
-                    allowed_mimes=self.mimes,
-                ),
-                politica=("navegador_0098",),
-                cabecalhos={"\0modo": "navegador_identificado"},
-            )
-            return replace(resp, padrao_da_fonte="planalto")
+            for url in urls:
+                try:
+                    validar_url(url)
+                except RecusaSessao as exc:
+                    raise Unavailable(str(exc), "resposta_inesperada") from None
+                if urlsplit(url).hostname == "portaldalegislacao.presidencia.gov.br":
+                    raise Unavailable("NPL_FORA_DO_CONECTOR", "resposta_inesperada")
+                try:
+                    resp = guarda.executar(
+                        "GET", url, None, cacheavel=True,
+                        baixar=lambda: transport.capturar_navegador(url, home=self.home),
+                        revalidar=lambda resp: transport.revalidar_captura(
+                            resp, allowed_hosts=frozenset({urlsplit(url).hostname}),
+                            allowed_mimes=self.mimes,
+                        ),
+                        politica=("navegador_0098",),
+                        cabecalhos={"\0modo": "navegador_identificado"},
+                    )
+                except Unavailable as exc:
+                    if exc.reason not in {"http_404", "http_410"}:
+                        raise
+                else:
+                    return replace(resp, padrao_da_fonte="planalto")
+            raise Unavailable("http_404")
         urls = list(candidate.metadata.get("urls") or [])
         if candidate.url and candidate.url not in urls:
             urls.insert(0, candidate.url)
