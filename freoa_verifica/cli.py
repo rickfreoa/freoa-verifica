@@ -495,7 +495,7 @@ def main(argv: list[str] | None = None) -> None:
                 from freoa_verifica.connectors.normas_leg import NormasLegConnector
                 from freoa_verifica.indice_federal import semear_nucleo
 
-                # Decisão XXXX: uma transação por invocação. Sem BEGIN, o RELEASE do savepoint
+                # Decisão 0156: uma transação por invocação. Sem BEGIN, o RELEASE do savepoint
                 # externo confirma cada item já presente (CF/ADCT); a exceção não pode confirmar nada.
                 if not conn.in_transaction:
                     conn.execute("BEGIN")

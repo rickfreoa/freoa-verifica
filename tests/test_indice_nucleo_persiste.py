@@ -1,4 +1,4 @@
-"""Decisão XXXX: `indexar-federal --nucleo` confirma o progresso e a chamada seguinte retoma.
+"""Decisão 0156: `indexar-federal --nucleo` confirma o progresso e a chamada seguinte retoma.
 
 Home em tmp_path, resolvedor falso, sem rede. Contagens por conexão nova após cli.main.
 """
