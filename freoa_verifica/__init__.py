@@ -1,5 +1,5 @@
 """FREOA Verifica — verificação de citações jurídicas contra fontes oficiais."""
 
-__version__ = "1.4.0rc1"
+__version__ = "1.4.0rc2"
 
 from freoa_verifica.contrato import CONTRATO_VERSAO  # noqa: E402,F401
