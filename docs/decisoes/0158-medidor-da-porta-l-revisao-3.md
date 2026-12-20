@@ -1,4 +1,4 @@
-# XXXX — Medidor da Porta L, revisão 3
+# 0158 — Medidor da Porta L, revisão 3
 
 Decisor: Fable, por delegação do titular, em 19/12/2026. Implementação: Task 9.4m3.
 
