@@ -50,6 +50,14 @@ desafio registram a resposta no orçamento, abrem o disjuntor e encerram o
 lote. Falha de fonte também interrompe e sinaliza falha; adiamento não é
 falha nem execução concluída.
 
+A abertura percentual também é conferida imediatamente após o registro do
+orçamento, mesmo quando a resposta atual é 200 e na última obra do lote.
+Essa abertura registra falha e encerra antes da promoção, preservando captura,
+marca e pendência anteriores, inclusive em bytes idênticos ou retenção.
+Não se faz nova reserva para consultar o disjuntor. A execução que o abriu
+sinaliza falha na manutenção e na semana; uma execução posterior que o
+encontre aberto continua sendo apenas adiada, sem captura.
+
 `manter_acervo` chama a etapa depois de `renovar_acervo`, sob guarda própria,
 e grava o resultado na chave aditiva `nucleo` de `manutencao.json` e do
 histórico. O agregado considera falhas dessa etapa e só considera progresso

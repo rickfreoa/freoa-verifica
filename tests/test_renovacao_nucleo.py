@@ -43,7 +43,9 @@ def renovar(carga, svc, orcamento=None):
 
 @pytest.mark.parametrize("pendente", [False, True])
 def test_geral_separa_nucleo_antes_do_limite(carga, ambiente, monkeypatch, pendente):
-    antigos = preparar(carga, ambiente, idade=1 if pendente else 22)
+    # A seleção geral usa dia civil; a amostra UTC deve anteceder o corte
+    # também quando o dia UTC está à frente do dia local.
+    antigos = preparar(carga, ambiente, idade=1 if pendente else 23)
     if pendente:
         _pendencia(ambiente, antigos[0].work_id, datetime.now(timezone.utc).isoformat())
     monkeypatch.setattr(ambiente, "_capture_work", proibido)
@@ -416,3 +418,70 @@ def test_promocao_so_e_visivel_com_marca_confirmada(carga, ambiente, monkeypatch
     marca, = carga._itens(ambiente.conn)
     assert marca.capture_id != antigo.capture_id
     assert ambiente._rebuild_from_db(antigo.work_key, _exact=True).capture_id == marca.capture_id
+
+
+@pytest.mark.parametrize("tipo", ["nova", "iguais", "identidade", "perda"])
+@pytest.mark.parametrize("quantidade", [1, 2])
+@pytest.mark.parametrize("ja_aberto", [False, True])
+def test_disjuntor_percentual_na_manutencao(carga, ambiente, monkeypatch, tipo, quantidade, ja_aberto):
+    """D5 r3: abertura no registro de 200 não pode aprovar o dia, nem a última obra."""
+    from freoa_verifica.assistida.automatizada import config_gravar
+    from freoa_verifica.store import blobs
+
+    antigos = preparar(carga, ambiente, n=quantidade)
+    antes = carga._itens(ambiente.conn)
+    for antigo in antigos:
+        _pendencia(ambiente, antigo.work_id, antigo.fetched_at)
+    config_gravar(ambiente.home, True)
+    orc = Orcamento(ambiente.home / "orcamento_planalto.json")
+    for indice in range(100 if ja_aberto else 99):
+        assert orc.permitir("renovacao").ok
+        orc.registrar(503 if indice < 6 else 200, False)
+    chamadas = []
+    antigo = antigos[0]
+    body = blobs.get_blob(antigo.sha256, home=ambiente.home)
+    if tipo == "nova":
+        body = body.replace(b"Texto inicial.", b"Texto renovado.")
+    elif tipo == "identidade":
+        body = body.replace(b"1, DE", b"999, DE")
+    elif tipo == "perda":
+        body = body.replace("<p>Art. 2º Segundo artigo.</p>".encode(), b"")
+
+    def obter(fonte):
+        assert fonte == "planalto"
+        chamadas.append(fonte)
+        return SimpleNamespace(
+            resolve=lambda key: SimpleNamespace(title="Lei sintética"),
+            fetch=lambda cand: resposta0098(body, antigo.url, datetime.now(timezone.utc).isoformat()),
+            parse=lambda resp: parse_planalto(resp.body))
+
+    monkeypatch.setattr(ambiente, "_get", obter)
+    monkeypatch.setattr(ambiente, "revalidar_acervo", lambda **kw: {
+        "status": "ok", "contagens": {"indisponivel": 0}, "obras": 0})
+    monkeypatch.setattr(carga.time, "sleep", lambda _: None)
+    r = ambiente.manter_acervo()
+    estado = json.loads((ambiente.home / "orcamento_planalto.json").read_text())
+    assert estado["disjuntor_motivo"] == "erro_acima_de_5_por_cento"
+    assert estado["contadores"]["renovacao"] == 100
+    assert estado["pendente"] is None
+    assert chamadas == ([] if ja_aberto else ["planalto"])
+    assert r["nucleo"]["interrompido"] == "disjuntor"
+    assert bool(r["nucleo"]["falhas"]) is not ja_aberto
+    assert r["manutencao"]["falhas"] is not ja_aberto
+    assert r["status"] == ("adiado" if ja_aberto else "parcial")
+    assert r["nucleo"]["status"] == ("adiado" if ja_aberto else "indisponivel")
+    if not ja_aberto:
+        assert len(r["nucleo"]["falhas"]) == 1
+        assert r["nucleo"]["motivo"] == "erro_acima_de_5_por_cento"
+    assert carga._itens(ambiente.conn) == antes
+    for antigo in antigos:
+        assert ambiente._rebuild_from_db(antigo.work_key, _exact=True).capture_id == antigo.capture_id
+        assert antigo.work_id in revalidacao.obras_pendentes(ambiente.conn)
+    assert json.loads((ambiente.home / "manutencao.json").read_text()) == r["manutencao"]
+    semana = acervo_semana.semana(ambiente.home)
+    assert semana["linhas_invalidas"]["contagem"] == 0
+    assert semana["dias_concluidos"] == []
+    assert bool(semana["dias_com_falha"]) is not ja_aberto
+    monkeypatch.setattr(ambiente, "_get", proibido)
+    seguinte = renovar(carga, ambiente)
+    assert seguinte["status"] == "adiado" and not seguinte["falhas"]

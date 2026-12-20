@@ -442,6 +442,15 @@ def renovar_nucleo(svc, conn, orcamento, dias, *, dormir=None):
                 retencao = motivo
         finally:
             orcamento.registrar(status, desafio)
+            # O registro pode abrir por percentual mesmo com resposta 200.
+            # Consultar sem reservar outra requisição, inclusive no fim da fila.
+            estado = orcamento._ler()
+            prazo = revalidacao.instante(estado["disjuntor_ate"])
+            if prazo is not None and prazo > orcamento._agora():
+                if not resultado["falhas"]:
+                    resultado["falhas"].append({**obra, "motivo": estado["disjuntor_motivo"]})
+                resultado.update(interrompido="disjuntor",
+                                 motivo=resultado["motivo"] or estado["disjuntor_motivo"])
             svc._resolver = MemoryResolver()
             svc._acervo_cache = None
         if conn.in_transaction:
