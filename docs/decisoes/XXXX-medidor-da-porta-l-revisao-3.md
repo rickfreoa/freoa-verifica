@@ -70,6 +70,16 @@ não vazio é `adjudicacao_invalida` (código 2 na CLI). O caso conserva
 (`consulta` ou `adversarial`), `classe` e `motivo`. Consultas continuam
 reclassificáveis somente quando suspeitas, com os mesmos destinos da 0137.
 
+A entrada de consulta em `adjudicacoes` também passa a ter `tipo`, alterando
+o formato da 0137. A asserção legada correspondente foi atualizada por decisão
+do Fable em 19/12/2026.
+
+Um id aplicável a mais de um caso é `adjudicacao_invalida` (código 2 na CLI),
+tanto entre consulta e adversarial como entre casos do mesmo tipo. A execução
+é rejeitada antes do cálculo das métricas e não produz relatório, sem
+reclassificação parcial publicada. Id repetido com apenas um uso aplicável
+continua admitido.
+
 `relatorio.json` passa a conter `adjudicacao_sha256`, SHA-256 dos bytes exatos
 lidos pela CLI, ou `null` sem arquivo, e `adjudicacoes_sem_uso`, com os ids
 que não reclassificaram nenhum caso. Sem arquivo, as classes ficam como medidas.

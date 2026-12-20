@@ -375,6 +375,8 @@ def medir(svc, consultas, adversariais, *, nucleo=None, adjudicacao=None, cenari
     advs = [_adversarial(svc, a, cenarios_prontos, gate_apelidos, relogio) for a in adversariais]
     for caso in advs:
         _adjudicar(caso, adj, "adversarial", usos)
+    if len({uso["id"] for uso in usos}) != len(usos):
+        raise ValueError("adjudicacao_invalida")
     indevidas = sum(c["classe"] in {SUSPEITA, "confirmacao_indevida"} for c in casos + advs)
     comuns = [c for c in casos if not c["tem_versao"]]
     versoes = [c for c in casos if c["tem_versao"]]

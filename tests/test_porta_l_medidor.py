@@ -75,7 +75,7 @@ def test_adjudicacao_so_suspeita(medidor):
     adj = {"q1": {"classe": "correto", "motivo": "Conferência independente"}}
     rel = medir(medidor, Servico([resposta(texto="outro")]), adjudicacao=adj)
     assert rel["consultas"][0]["classe"] == "correto"
-    assert rel["adjudicacoes"] == [{"id": "q1", **adj["q1"]}]
+    assert rel["adjudicacoes"] == [{"id": "q1", "tipo": "consulta", **adj["q1"]}]
     rel = medir(medidor, Servico([{"status": "unknown"}]), adjudicacao=adj)
     assert rel["consultas"][0]["classe"] == "abstencao"
     assert not rel["adjudicacoes"]
@@ -746,3 +746,74 @@ def test_r3_circular_de_outro_orgao_fora_da_tabela(medidor, orgao):
     assert rel["consultas"][0]["classe"] == "gabarito_ilegivel"
     assert rel["busca"]["acertos"] == 0
     assert not svc.chamadas
+
+
+@pytest.mark.parametrize("tipos", ["consulta_adversarial", "consultas", "adversariais"])
+def test_r4_adjudicacao_rejeita_multiplos_usos_do_id(medidor, tipos):
+    a = adversarial()
+    a["id"] = "x"
+    qs = [] if tipos == "adversariais" else [consulta("x")]
+    advs = [] if tipos == "consultas" else [a]
+    if tipos == "consultas":
+        qs.append(consulta("x"))
+    elif tipos == "adversariais":
+        advs.append(copy.deepcopy(a))
+    svc = Servico([resposta(texto="outro")] * 2,
+                  verificacao={"identity": {"status": "verified"}})
+    with pytest.raises(ValueError, match="^adjudicacao_invalida$"):
+        medir(medidor, svc, qs, advs,
+              adjudicacao={"x": {"classe": "correto", "motivo": "Revisão inventada"}})
+
+
+@pytest.mark.parametrize("selado", [False, True])
+def test_r4_cli_id_duplicado_sem_relatorio_nem_vazamento(medidor, tmp_path, monkeypatch, capsys, selado):
+    identificador, motivo = "id-duplicado-inventado", "Motivo privado inventado"
+    a = adversarial()
+    a["id"] = identificador
+    entradas = [tmp_path / nome for nome in ("consultas.jsonl", "adversariais.jsonl", "adjudicacao.json")]
+    dados = (consulta(identificador), a, {identificador: {"classe": "correto", "motivo": motivo}})
+    for arquivo, dado in zip(entradas, dados, strict=True):
+        arquivo.write_text(json.dumps(dado), encoding="utf-8")
+    svc = Servico([resposta(texto="outro")], verificacao={"identity": {"status": "verified"}})
+    monkeypatch.setattr(medidor, "Verifica", lambda **kw: svc)
+    args = ["--consultas", str(entradas[0]), "--adversariais", str(entradas[1]),
+            "--adjudicacao", str(entradas[2]), "--home", str(tmp_path / "home"),
+            "--saida", str(tmp_path / "saida")]
+    if selado:
+        args.append("--selado")
+    codigo = medidor.main(args)
+    stdout = capsys.readouterr().out
+    assert codigo == 2
+    assert identificador not in stdout
+    assert motivo not in stdout
+    assert json.loads(stdout) == {"veredito": "incompleta", "erro": "entrada_ou_saida_invalida"}
+    assert not (tmp_path / "saida" / "relatorio.json").exists()
+    assert not (tmp_path / "saida" / "relatorio.md").exists()
+
+
+def test_r4_id_compartilhado_com_adversarial_nao_aplicavel(medidor):
+    a = adversarial()
+    a["id"] = "x"
+    decisao = {"classe": "correto", "motivo": "Revisão inventada"}
+    rel = medir(medidor, Servico([resposta(texto="outro")]), [consulta("x")], [a],
+                adjudicacao={"x": decisao})
+    assert rel["adjudicacoes"] == [{"id": "x", "tipo": "consulta", **decisao}]
+    assert rel["consultas"][0]["classe"] == "correto"
+    assert rel["consultas"][0]["classe_original"] == medidor.SUSPEITA
+    assert rel["adversariais"][0]["classe"] == "correto"
+    assert "classe_original" not in rel["adversariais"][0]
+    assert rel["adjudicacoes_sem_uso"] == []
+
+
+def test_r4_ids_distintos_preservam_dois_usos_tipados(medidor):
+    decisao = {"classe": "correto", "motivo": "Revisão inventada"}
+    svc = Servico([resposta(texto="outro")], verificacao={"identity": {"status": "verified"}})
+    rel = medir(medidor, svc, [consulta("x")], [adversarial()],
+                adjudicacao={"x": decisao, "a1": decisao})
+    assert rel["adjudicacoes"] == [
+        {"id": "x", "tipo": "consulta", **decisao},
+        {"id": "a1", "tipo": "adversarial", **decisao},
+    ]
+    assert rel["consultas"][0]["classe"] == "correto"
+    assert rel["adversariais"][0]["classe"] == "correto"
+    assert rel["adjudicacoes_sem_uso"] == []
