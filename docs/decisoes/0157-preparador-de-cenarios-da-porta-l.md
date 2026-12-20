@@ -1,4 +1,4 @@
-# XXXX — Preparador de cenários sintéticos da Porta L
+# 0157 — Preparador de cenários sintéticos da Porta L
 
 Data: 19/12/2026 · Versão: 1.4.0 · Decisor: Fable, por delegação do titular · Instrumento: `scripts/porta_l_cenario.py`
 
