@@ -5777,21 +5777,27 @@ class Verifica:
         from uuid import uuid4
 
         from freoa_verifica import acervo_semana as historico
+        from freoa_verifica import carga
+        from freoa_verifica.orcamento_planalto import Orcamento
 
         inicio = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
         identificador = uuid4().hex
         historico.acrescentar(self.home, {"v": 1, "id": identificador, "inicio": inicio,
                                          "status": "iniciada", "falhas": False})
         try:
-            # Duas chamadas de fachada guardadas e independentes (achado 6 das auditorias r1/r2): cada uma abre a própria
+            # Etapas guardadas e independentes (achado 6 das auditorias r1/r2): cada uma abre a própria
             # guarda, com o próprio teto por chamada; `manter_acervo` não abre guarda, para não aninhá-las numa só.
             reval = self.revalidar_acervo(limite=limite)
             renov = self.renovar_acervo(dias=dias, limite=limite)
+            nucleo = carga.renovar_nucleo(self, self.conn, Orcamento(self.home / "orcamento_planalto.json"), dias)
             fim = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
             estados = {reval.get("status"), renov.get("status")}
+            if nucleo.get("candidatas") or nucleo.get("status") != "ok":
+                estados.add(nucleo.get("status"))
             contagens = reval.get("contagens") or {}
             progresso = (sum(v for k, v in contagens.items() if k not in ("adiado", "indisponivel"))
-                         + len(renov.get("renovadas") or []) + len(renov.get("sem_renovacao") or []))
+                         + len(renov.get("renovadas") or []) + len(renov.get("sem_renovacao") or [])
+                         + sum(len(nucleo.get(k) or []) for k in ("renovadas", "sem_renovacao", "retencoes")))
             if estados == {"ok"}:
                 status = "ok"
             elif estados == {"indisponivel"}:
@@ -5800,12 +5806,14 @@ class Verifica:
                 status = "adiado"  # só adiamentos e nada concluído: não é sucesso
             else:
                 status = "parcial"
-            falhas_reais = bool(contagens.get("indisponivel")) or bool(renov.get("falhas")) or "indisponivel" in estados
+            falhas_reais = (bool(contagens.get("indisponivel")) or bool(renov.get("falhas"))
+                            or bool(nucleo.get("falhas")) or "indisponivel" in estados)
             registro = {
                 "inicio": inicio,
                 "fim": fim,
                 "status": status,
                 "falhas": falhas_reais,
+                "nucleo": nucleo,
                 "revalidacao": {"status": reval.get("status"), "contagens": reval.get("contagens"), "obras": reval.get("obras")},
                 "renovacao": {"status": renov.get("status"), "candidatas": renov.get("candidatas"),
                               "renovadas": len(renov.get("renovadas") or []), "falhas": renov.get("falhas"),
@@ -5817,7 +5825,7 @@ class Verifica:
             tmp.write_text(json.dumps(registro, ensure_ascii=False, sort_keys=True), encoding="utf-8")
             os.replace(tmp, alvo)
             historico.acrescentar(self.home, {"v": 1, "id": identificador, **registro})
-            return {"status": status, "manutencao": registro, "revalidacao": reval, "renovacao": renov}
+            return {"status": status, "manutencao": registro, "revalidacao": reval, "renovacao": renov, "nucleo": nucleo}
         except BaseException as exc:
             try:
                 historico.acrescentar(self.home, {
@@ -5847,6 +5855,7 @@ class Verifica:
         if self._offline():
             return {"status": "indisponivel", "motivo": "offline", "renovadas": [], "falhas": []}
         from datetime import date, timedelta
+        from freoa_verifica.carga import _nucleo_marcado
 
         corte = (date.today() - timedelta(days=dias)).isoformat()
         velhas = self.conn.execute(
@@ -5866,7 +5875,10 @@ class Verifica:
             ).fetchone()
             if row:
                 por_id[wid] = row
-        rows = _revalidacao.ordenar_renovacao(self.conn, list(por_id.values()))
+        marcas_nucleo = _nucleo_marcado(self.conn, self.home)
+        nucleo_planalto = [{"work_id": wid, "urns": [i.urn for i in itens]} for wid, itens in marcas_nucleo.items()
+                          if wid in por_id]
+        rows = _revalidacao.ordenar_renovacao(self.conn, [r for wid, r in por_id.items() if wid not in marcas_nucleo])
         ultimo = _revalidacao.cursor_renovacao(self.conn)
         if ultimo and rows:
             ids = [r["id"] for r in rows]
@@ -5930,6 +5942,7 @@ class Verifica:
         else:
             status = "ok"
         return {"status": status, "dias": dias, "candidatas": len(rows), "renovadas": renovadas, "falhas": falhas,
+                "nucleo_planalto": nucleo_planalto,
                 "adiadas": adiadas, "sem_renovacao": sem_renovacao, "envelhecimento_restante": _acervo.envelhecimento(self.conn, dias)}
 
     def reconstruir_acervo(self, com_situacao: bool = False) -> dict[str, Any]:

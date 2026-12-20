@@ -10,7 +10,7 @@ from pathlib import Path
 
 ARQUIVO = "manutencao-historico.jsonl"
 _INICIO = {"v", "id", "inicio", "status", "falhas", "h"}
-_DESFECHO = _INICIO | {"fim", "revalidacao", "renovacao", "erro"}
+_DESFECHO = _INICIO | {"fim", "revalidacao", "renovacao", "nucleo", "erro"}
 _ESTADOS = {"iniciada", "ok", "parcial", "adiado", "indisponivel"}
 
 
@@ -90,7 +90,7 @@ def _validar(linha: bytes, inicios: dict, maior: datetime | None, hoje: date, tz
                 raise ValueError("erro_invalido")
         elif not isinstance(r.get("revalidacao"), dict) or not isinstance(r.get("renovacao"), dict):
             raise ValueError("etapas_ausentes")
-        for grupo in ("revalidacao", "renovacao"):
+        for grupo in ("revalidacao", "renovacao", "nucleo"):
             if grupo not in r:
                 continue
             etapa = r[grupo]
@@ -117,7 +117,9 @@ def _falha(r: dict) -> bool:
             or r["revalidacao"]["status"] == "indisponivel"
             or r["renovacao"]["status"] == "indisponivel"
             or r["revalidacao"]["contagens"].get("indisponivel") != 0
-            or bool(r["renovacao"]["falhas"]))
+            or bool(r["renovacao"]["falhas"])
+            or r.get("nucleo", {}).get("status") == "indisponivel"
+            or bool(r.get("nucleo", {}).get("falhas")))
 
 
 def avaliar(conteudo: bytes, hoje: date, tz: tzinfo) -> dict:
