@@ -385,7 +385,7 @@ class _ServicoRenovacao:
 
 @sob_guarda
 def renovar_nucleo(svc, conn, orcamento, dias, *, dormir=None):
-    """Recaptura apenas marcas admissíveis do núcleo, uma reserva por diploma (XXXX)."""
+    """Recaptura apenas marcas admissíveis do núcleo, uma reserva por diploma (0159)."""
     if conn is not svc.conn or conn.in_transaction:
         raise ValueError("renovação exige a conexão do serviço sem transação pendente")
     dormir = time.sleep if dormir is None else dormir
