@@ -1,4 +1,4 @@
-"""Preparador de cenários sintéticos da Porta L (decisão XXXX): prepara e executa UM cenário por processo.
+"""Preparador de cenários sintéticos da Porta L (decisão 0157): prepara e executa UM cenário por processo.
 
 Uso:
   python -X utf8 scripts/porta_l_cenario.py --cenarios F.jsonl --id ID --raiz DIR --saida D [--rota RECURSO=URL]... [--selado]
