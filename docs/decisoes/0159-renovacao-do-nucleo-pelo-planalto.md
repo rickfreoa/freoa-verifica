@@ -1,4 +1,4 @@
-# XXXX — Renovação do núcleo pelo Planalto
+# 0159 — Renovação do núcleo pelo Planalto
 
 Task 9.3c, decisão normativa delegada ao Fable; numeração pelo supervisor.
 Revê o item 6 da decisão 0138 e a vedação à renovação da decisão 0144
