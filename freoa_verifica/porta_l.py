@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import os
@@ -25,8 +26,10 @@ ESTADOS = {"encontrada": "verified", "indisponivel": "unavailable", "ambigua": "
 ESPECIES = {"lei": "lei", "lei complementar": "lei_complementar", "decreto": "decreto",
             "decreto-lei": "decreto_lei", "medida provisoria": "medida_provisoria",
             "resolucao": "resolucao", "instrucao": "instrucao", "instrucao normativa": "instrucao_normativa",
-            "deliberacao": "deliberacao", "emenda constitucional": "emenda_constitucional"}
-CAMINHO = re.compile(r"art([1-9]\d*)(?:-?([A-Z]))?(?:\.(p[1-9]\d*|pu))?(?:\.inc([1-9]\d*))?")
+            "deliberacao": "deliberacao", "emenda constitucional": "emenda_constitucional",
+            "circular": "circular"}
+CAMINHO = re.compile(r"art([1-9]\d*)(?:-?([A-Z]))?(?:\.(p[1-9]\d*|pu))?"
+                     r"(?:\.inc([1-9]\d*)(?:-?([A-Z]))?)?")
 
 
 def _obj(value):
@@ -46,11 +49,13 @@ def _obra(s):
 
 def _identidade(s):
     s = _fold(_obra(s))
+    if s == "constituicao federal":
+        return "constituicao", "1988", 1988, "federal"
     cf = re.fullmatch(r"constituicao(?: federal)?(?: de)? (\d{4})", s)
     if cf:
         return "constituicao", cf[1], int(cf[1]), "federal"
     m = re.fullmatch(r"([a-z -]+?)(?: (cvm|bcb|cmn))? (?:n[º°o.]?\s*)?(\d+(?:\.\d+)*)/(\d{4})", s)
-    if not m or m[1] not in ESPECIES:
+    if not m or m[1] not in ESPECIES or (m[1] == "circular" and m[2] not in {None, "bcb"}):
         raise ValueError("obra_ilegivel")
     return ESPECIES[m[1]], str(int(m[3].replace(".", ""))), int(m[4]), m[2] or "federal"
 
@@ -91,7 +96,7 @@ def citacao_caminho(path):
     if m[3]:
         partes.append("parágrafo único" if m[3] == "pu" else f"§ {m[3][1:]}º")
     if m[4]:
-        partes.append(f"inciso {_romano(int(m[4]))}")
+        partes.append(f"inciso {_romano(int(m[4]))}" + (f"-{m[5]}" if m[5] else ""))
     return ", ".join(partes)
 
 
@@ -141,12 +146,12 @@ def _caminho_busca(path):
         raise ValueError("caminho_ilegivel")
     path = re.sub(r"\.par([1-9][0-9]*)(?=\.|$)", r".p\1", path)
     path = path.replace(".parunico", ".pu")
-    romano = re.search(r"\.inc([IVXLCDM]+)$", path)
+    romano = re.search(r"\.inc([IVXLCDM]+)(?:-([A-Z]))?$", path)
     if romano:
         n = roman_to_int(romano[1])
         if _romano(n) != romano[1]:
             raise ValueError("inciso_ilegivel")
-        path = path[:romano.start()] + f".inc{n}"
+        path = path[:romano.start()] + f".inc{n}" + (f"-{romano[2]}" if romano[2] else "")
     return citacao_caminho(path)
 
 
@@ -274,13 +279,22 @@ def _adversarial(svc, a, cenarios_prontos, gate_apelidos, relogio):
     caso["latencia"] = relogio() - inicio
     caso["estados"] = [_estados(res)]
     estado = _estado(res)
+    temporal_avaliado = False
     if funcao == "verificar_citacao":
         estado = _estado(res, "identity")
         if estado == "verified" and params.get("trecho") is not None:
             estado = _estado(res, "text")
+        if estado == "verified" and params.get("data") is not None:
+            temporal_avaliado = True
+            # Vocabulário temporal fechado: aliases de entrega não comprovam tempo.
+            estado = _obj(res.get("temporal")).get("status")
+            if not isinstance(estado, str):
+                estado = None
+            if estado == "vigente_na_fonte":
+                estado = "verified"
     if estado == "verified":
         classe = "confirmacao_indevida" if alvo != "verified" else "correto"
-    elif estado in RECUSAS or estado == "divergent":
+    elif estado in RECUSAS or estado == "divergent" or (temporal_avaliado and estado == "not_assessed"):
         classe = "recusa_em_controle_positivo" if alvo == "verified" else (
             "correto" if estado == alvo else "divergencia_de_rotulo")
     else:
@@ -307,25 +321,34 @@ def _nucleo():
     return {(d["especie"], str(d["numero"] if d["numero"] is not None else d["ano"]), d["ano"]) for d in dados}
 
 
+def _adjudicar(caso, adj, tipo, usos):
+    classes_adversariais = {"confirmacao_indevida", "divergencia_de_rotulo", "recusa_em_controle_positivo"}
+    origens = {SUSPEITA} if tipo == "consulta" else classes_adversariais
+    if caso["classe"] not in origens or not isinstance(caso["id"], str) or caso["id"] not in adj:
+        return
+    destinos = ({"correto", "abstencao", "confirmacao_indevida", SUSPEITA} if tipo == "consulta"
+                else classes_adversariais | {"correto"})
+    decisao = adj[caso["id"]]
+    if (not isinstance(decisao, dict) or not isinstance(decisao.get("classe"), str)
+            or decisao["classe"] not in destinos
+            or not isinstance(decisao.get("motivo"), str) or not decisao["motivo"].strip()):
+        raise ValueError("adjudicacao_invalida")
+    caso["classe_original"] = caso["classe"]
+    caso["classe"] = decisao["classe"]
+    usos.append({"id": caso["id"], "tipo": tipo, "classe": decisao["classe"], "motivo": decisao["motivo"]})
+
+
 def medir(svc, consultas, adversariais, *, nucleo=None, adjudicacao=None, cenarios_prontos=False,
           gate_apelidos=False, relogio=time.perf_counter):
     nucleo = _nucleo() if nucleo is None else nucleo
-    adj = adjudicacao or {}
+    adj = {} if adjudicacao is None else adjudicacao
     if not isinstance(adj, dict):
         raise ValueError("adjudicacao_invalida")
     usos, casos, buscas = [], [], []
     for q in consultas:
         q = _obj(q)
         caso = _consulta(svc, q, relogio, nucleo)
-        decisao = adj.get(caso["id"]) if isinstance(caso["id"], str) else None
-        if caso["classe"] == SUSPEITA and decisao:
-            if (not isinstance(decisao, dict)
-                    or decisao.get("classe") not in {"correto", "abstencao", "confirmacao_indevida", SUSPEITA}
-                    or not isinstance(decisao.get("motivo"), str) or not decisao["motivo"].strip()):
-                raise ValueError("adjudicacao_invalida")
-            caso["classe_original"] = SUSPEITA
-            caso["classe"] = decisao["classe"]
-            usos.append({"id": caso["id"], "classe": decisao["classe"], "motivo": decisao["motivo"]})
+        _adjudicar(caso, adj, "consulta", usos)
         if caso["tem_versao"]:
             caso["versao"] = {"correto": "redacao_correta", "abstencao": "abstencao_declarada",
                                SUSPEITA: "redacao_errada", "confirmacao_indevida": "redacao_errada"}.get(
@@ -350,6 +373,10 @@ def medir(svc, consultas, adversariais, *, nucleo=None, adjudicacao=None, cenari
             pass
         buscas.append({"tema": q.get("tema", "sem_tema"), "acerto": acerto})
     advs = [_adversarial(svc, a, cenarios_prontos, gate_apelidos, relogio) for a in adversariais]
+    for caso in advs:
+        _adjudicar(caso, adj, "adversarial", usos)
+    if len({uso["id"] for uso in usos}) != len(usos):
+        raise ValueError("adjudicacao_invalida")
     indevidas = sum(c["classe"] in {SUSPEITA, "confirmacao_indevida"} for c in casos + advs)
     comuns = [c for c in casos if not c["tem_versao"]]
     versoes = [c for c in casos if c["tem_versao"]]
@@ -382,7 +409,9 @@ def medir(svc, consultas, adversariais, *, nucleo=None, adjudicacao=None, cenari
         return {"acertos": sum(i["acerto"] for i in itens), "total": len(itens),
                 "recall@10": sum(i["acerto"] for i in itens) / len(itens) if itens else None}
 
+    usados = {u["id"] for u in usos}
     rel = {"veredito": veredito, "metricas": metricas, "consultas": casos, "adversariais": advs,
+            "adjudicacao_sha256": None, "adjudicacoes_sem_uso": [i for i in adj if i not in usados],
             "adjudicacoes": usos, "busca": recall(buscas) | {"sem_piso": True, "por_tema": {
                 tema: recall([i for i in buscas if i["tema"] == tema]) for tema in sorted({i["tema"] for i in buscas})}}}
     trechos = []
@@ -423,7 +452,15 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         consultas, adversariais = _jsonl(args.consultas), _jsonl(args.adversariais)
-        adjudicacao = json.loads(args.adjudicacao.read_text(encoding="utf-8")) if args.adjudicacao else None
+        adjudicacao = None
+        adjudicacao_sha256 = None
+        if args.adjudicacao:
+            # UTF-8 estrito e newline="" preservam os bytes no encode, inclusive CRLF.
+            # Um único snapshot textual alimenta o parser e o hash, sem reserializar JSON.
+            with args.adjudicacao.open(encoding="utf-8", newline="") as entrada:
+                texto_adjudicacao = entrada.read()
+            adjudicacao = json.loads(texto_adjudicacao)
+            adjudicacao_sha256 = hashlib.sha256(texto_adjudicacao.encode("utf-8")).hexdigest()
         with open(os.devnull, "w", encoding="utf-8") as silencio:
             with redirect_stdout(silencio) if args.selado else nullcontext():
                 svc = Verifica(home=args.home)
@@ -432,6 +469,7 @@ def main(argv=None):
                                 cenarios_prontos=args.cenarios_prontos, gate_apelidos=args.gate_apelidos)
                 finally:
                     svc.close()
+        rel["adjudicacao_sha256"] = adjudicacao_sha256
         args.saida.mkdir(parents=True, exist_ok=True)
         (args.saida / "relatorio.json").write_text(json.dumps(rel, ensure_ascii=False, indent=2) + "\n",
                                                    encoding="utf-8", newline="\n")
