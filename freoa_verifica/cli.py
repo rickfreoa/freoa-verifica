@@ -259,6 +259,8 @@ def build_parser() -> argparse.ArgumentParser:
     pab.add_argument("--decisao", required=True, help="texto da decisão que autoriza a reabertura")
     pab.add_argument("--liberar-recursos-do-parser", action="store_true",
                      help="libera também os bloqueios por recurso causados pela leitura antiga de encoding (0093)")
+    pab.add_argument("--liberar-recursos-de-prazo", action="store_true",
+                     help="reabre os bloqueios históricos no recorte da decisão 0160")
     _add_json_flag(pab)
 
     psem = ac.add_parser("semana", help="avalia a semana de manutenção (D2)")
@@ -693,7 +695,10 @@ def main(argv: list[str] | None = None) -> None:
                 _print_result(data, as_json=as_json, titulo="Revalidação do acervo")
                 raise SystemExit(0 if data.get("status") == "ok" else 1)
             if args.acervo_cmd == "abrir-normas-leg":
-                data = svc.abrir_normas_leg(args.decisao, liberar_recursos_do_parser=args.liberar_recursos_do_parser)
+                opcoes = {"liberar_recursos_do_parser": args.liberar_recursos_do_parser}
+                if args.liberar_recursos_de_prazo:
+                    opcoes["liberar_recursos_de_prazo"] = True
+                data = svc.abrir_normas_leg(args.decisao, **opcoes)
                 _print_result(data, as_json=as_json, titulo="Escopo normas.leg.br")
                 raise SystemExit(0 if data.get("status") == "ok" else 1)
             if args.acervo_cmd == "manter":

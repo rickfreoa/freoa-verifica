@@ -5837,7 +5837,8 @@ class Verifica:
                 raise exc from None
             raise
 
-    def abrir_normas_leg(self, decisao: str, liberar_recursos_do_parser: bool = False) -> dict[str, Any]:
+    def abrir_normas_leg(self, decisao: str, liberar_recursos_do_parser: bool = False,
+                         liberar_recursos_de_prazo: bool = False) -> dict[str, Any]:
         from freoa_verifica.connectors.normas_leg import HOST
 
         escopo = _revalidacao.gravar_escopo(self.home, decisao)
@@ -5845,6 +5846,8 @@ class Verifica:
             con = self._get("normas_leg")
         liberado = con.portao().reabrir(decisao)
         recursos = con.portao().liberar_recursos_do_parser(decisao) if liberar_recursos_do_parser else []
+        if liberar_recursos_de_prazo:
+            recursos.extend(con.portao().liberar_recursos_de_prazo(decisao))
         estado = con.portao().estado.bloqueio_do_host(HOST, con.portao().relogio.agora())
         return {"status": "ok", "escopo": escopo, "host_liberado": liberado, "recursos_liberados": recursos,
                 "host": estado or {"host": HOST, "bloqueio": None},

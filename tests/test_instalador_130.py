@@ -63,6 +63,7 @@ def test_registro_final_so_ao_fim_com_digest_do_snapshot():
     assert texto.index('$etapa = "validar comando sessao"') < final
 
 
+@pytest.mark.serial  # PowerShell real: preservar o prazo sem concorrencia de workers.
 @pytest.mark.skipif(os.name != "nt", reason="PowerShell Windows")
 def test_without_gh_aborts_by_default(tmp_path):
     run, output, record = rodar(tmp_path)
@@ -73,6 +74,7 @@ def test_without_gh_aborts_by_default(tmp_path):
     assert not (tmp_path / "user/freoa-verifica/.venv").exists()
 
 
+@pytest.mark.serial  # PowerShell real: preservar o prazo sem concorrencia de workers.
 @pytest.mark.skipif(os.name != "nt", reason="PowerShell Windows")
 def test_failing_gh_aborts_by_default(tmp_path):
     run, output, record = rodar(tmp_path, gh="@echo off\r\nexit /b 1\r\n")
@@ -80,6 +82,7 @@ def test_failing_gh_aborts_by_default(tmp_path):
     assert record is None
 
 
+@pytest.mark.serial  # PowerShell real: preservar o prazo sem concorrencia de workers.
 @pytest.mark.skipif(os.name != "nt", reason="PowerShell Windows")
 def test_sem_attestation_nao_consulta_gh(tmp_path):
     # -SemAttestation não consulta o gh: mesmo com gh quebrado o instalador segue, marcando false.
@@ -88,6 +91,7 @@ def test_sem_attestation_nao_consulta_gh(tmp_path):
     assert record["attestation_verificada"] is False and record["concluida"] is False
 
 
+@pytest.mark.serial  # PowerShell real: preservar o prazo sem concorrencia de workers.
 @pytest.mark.skipif(os.name != "nt", reason="PowerShell Windows")
 def test_sem_attestation_proceeds_and_records_false(tmp_path):
     run, output, record = rodar(tmp_path, sem_attestation=True)
@@ -96,6 +100,7 @@ def test_sem_attestation_proceeds_and_records_false(tmp_path):
     assert record["versao"] == freoa_verifica.__version__
 
 
+@pytest.mark.serial  # PowerShell real: preservar o prazo sem concorrencia de workers.
 @pytest.mark.skipif(os.name != "nt", reason="PowerShell Windows")
 def test_verified_attestation_records_true_version_and_commit(tmp_path):
     run, output, record = rodar(tmp_path, gh=GH_JSON)
@@ -120,6 +125,7 @@ exit $LASTEXITCODE
 """
 
 
+@pytest.mark.serial  # PowerShell real: preservar o prazo sem concorrencia de workers.
 @pytest.mark.skipif(os.name != "nt", reason="PowerShell Windows")
 def test_stderr_de_programa_nativo_com_saida_redirecionada_nao_derruba_etapa(tmp_path):
     """0092: o aviso do pip em stderr derrubava "instalar wheel" quando a saída do instalador estava redirecionada."""

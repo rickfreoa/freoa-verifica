@@ -26,6 +26,11 @@ def chamadas(monkeypatch, tmp_path):
     if hasattr(os, "geteuid") and os.geteuid() == 0:
         monkeypatch.setattr(os, "geteuid", lambda: 1000)  # sessão como root: simula usuário comum (root é dono aceito)
     monkeypatch.setattr(agenda.Path, "home", classmethod(lambda cls: tmp_path / "usuario"))  # nunca o home real
+    # As simulacoes POSIX rodam sobre NTFS no Windows: herdar a ACL do tmp_path
+    # evita a ACL privada de mkdir(0700), sem substituir a gravacao das unidades.
+    if os.name == "nt":
+        for destino in (".config/systemd/user", "Library/LaunchAgents"):
+            (tmp_path / "usuario" / destino).mkdir(parents=True)
     # Executável sob tmp_path: /opt é gravável por terceiros nos runners do GitHub e o guarda recusaria (CI f0b6a59).
     monkeypatch.setattr(agenda, "caminho_fv", lambda: tmp_path / "fv venv/bin/fv")
     yield registro, respostas

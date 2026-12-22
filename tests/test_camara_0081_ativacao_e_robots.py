@@ -188,17 +188,14 @@ def test_c18_recibo_de_outra_politica_nao_vincula_o_termo_a_ativacao(tmp_path):
     assert ativ.ativacao(estado) is None
 
 
-def test_c13_variante_em_memoria_recibo_com_hash_correto_e_url_alheia_invalida_a_ativacao():
+def test_c13_variante_em_memoria_recibo_com_hash_correto_e_url_alheia_invalida_a_ativacao(tmp_path):
     relogio = RelogioFalso()
     p, t, relogio, estado = portao(None, home=None, instrumento=True, relogio=relogio)
     pre = ativ.capturar(p, estado, relogio)
     revisao = {"auditor": "A", "revisado_em": "2026-11-09", "termo_sha256": pre["termo_sha256"], "resultado": "conforme"}
-    import tempfile
-    from pathlib import Path
-    with tempfile.TemporaryDirectory() as pasta:
-        arquivo = Path(pasta) / "r.json"
-        arquivo.write_text(json.dumps(revisao))
-        ativ.registrar(estado, arquivo, relogio)
+    arquivo = tmp_path / "r.json"
+    arquivo.write_text(json.dumps(revisao), encoding="utf-8")
+    ativ.registrar(estado, arquivo, relogio)
     assert ativ.ativacao(estado) is not None
     chave = f"termo/{pre['termo_sha256']}.{pre['termo_recibo_sha256']}.recibo.json"
     recibo = json.loads(estado._memoria[chave].decode("utf-8"))

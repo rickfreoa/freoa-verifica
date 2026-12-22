@@ -10,13 +10,13 @@ import hashlib
 import importlib.util
 import json
 import os
-import shutil
 import socket
 import subprocess
 import tempfile
 from pathlib import Path
 
 import pytest
+from tests._temp_externo import criar_temporario, temporario_externo
 
 from freoa_verifica import porta_l, transport as tr
 from freoa_verifica.connectors import normas_leg
@@ -74,9 +74,8 @@ def escrever(tmp_path, *registros, nome="cenarios.jsonl"):
 @pytest.fixture
 def tmp_path():
     """Fora do checkout: o preparador recusa destino dentro de repositório git (o basetemp do pytest fica no worktree)."""
-    d = Path(tempfile.mkdtemp(prefix="pl_cenario_")).resolve()
-    yield d
-    shutil.rmtree(d, ignore_errors=True)
+    with temporario_externo() as d:
+        yield d
 
 
 @pytest.fixture(autouse=True)
@@ -88,6 +87,11 @@ def ambiente(tmp_path, monkeypatch):
     monkeypatch.setattr(normas_leg, "connector_fetch", _CONECTOR_FETCH_ORIGINAL)
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "tmp"))
     (tmp_path / "tmp").mkdir()
+    if os.name == "nt":
+        from types import SimpleNamespace
+        # So a alocacao do diretorio muda; o script conserva seu ciclo de limpeza.
+        monkeypatch.setattr(sc, "tempfile", SimpleNamespace(
+            mkdtemp=lambda **kw: criar_temporario(dir=tmp_path / "tmp", **kw)))
     tr.reset_guards()
     monkeypatch.setattr(tr, "_rate_limiter", lambda host: tr.TokenBucket(rate=1000.0, capacity=1000.0))
     yield

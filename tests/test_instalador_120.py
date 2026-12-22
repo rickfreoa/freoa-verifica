@@ -1,4 +1,4 @@
-﻿"""A10: execução real no PowerShell e inventário AST das chamadas nativas."""
+"""A10: execução real no PowerShell e inventário AST das chamadas nativas."""
 import os
 from pathlib import Path
 import shutil
@@ -11,6 +11,7 @@ from freoa_verifica import __version__
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts/instalar-freoa-verifica.ps1"
 
 
+@pytest.mark.serial  # PowerShell real: preservar o prazo sem concorrencia de workers.
 @pytest.mark.skipif(os.name != "nt", reason="PowerShell Windows")
 def test_installer_native_failure_stops(tmp_path):
     powershell = shutil.which("powershell")
@@ -33,6 +34,7 @@ def test_installer_native_failure_stops(tmp_path):
     assert not (tmp_path / "user/freoa-verifica/.venv").exists()
 
 
+@pytest.mark.serial  # PowerShell real: preservar o prazo sem concorrencia de workers.
 @pytest.mark.skipif(os.name != "nt", reason="AST do PowerShell Windows")
 def test_all_native_invocations_guarded(tmp_path):
     powershell = shutil.which("powershell")
@@ -61,6 +63,7 @@ if ($parent.Name -ne 'Invoke-NativeChecked') { throw 'guard ausente' }
             '    $codigo = $LASTEXITCODE') in text
 
 
+@pytest.mark.serial  # PowerShell real: preservar o prazo sem concorrencia de workers.
 @pytest.mark.skipif(os.name != "nt", reason="PowerShell Windows")
 def test_without_gh_records_warning_and_python_failure(tmp_path):
     import json
