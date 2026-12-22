@@ -66,7 +66,7 @@ def _buscar(monkeypatch, server, timeout=1.0):
 def test_timeout_apos_resposta_iniciada_e_resposta_inesperada_e_hook_falha(monkeypatch, pytester, enviar_corpo):
     u = _buscar(monkeypatch, _servidor(enviar_corpo=enviar_corpo))
     assert u.categoria == "resposta_inesperada"
-    assert u.evidencia["marcador"] == "transporte:RespostaInvalida"
+    assert u.evidencia["marcador"] == "transporte:PrazoAposInicio"
     pytester.makeconftest(_CONFTEST)
     pytester.makeini("[pytest]\nmarkers =\n    live: x\n")
     pytester.makepyfile(
@@ -92,7 +92,7 @@ def test_prazo_vencido_na_thread_externa_apos_cabecalhos_e_resposta_invalida(mon
     finally:
         server.parar.set()
         server.shutdown()
-    assert type(ei.value) is transport.RespostaInvalida
+    assert type(ei.value) is transport.PrazoAposInicio
 
 
 def test_timeout_sem_status_continua_fonte_fora(monkeypatch):

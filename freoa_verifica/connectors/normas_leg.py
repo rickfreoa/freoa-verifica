@@ -141,13 +141,34 @@ class NormasPortao(Portao):
                         liberados.append(url)
         return liberados
 
+    def liberar_recursos_de_prazo(self, decisao) -> list[str]:
+        """Reabre o recorte histórico da 0160, sem atribuir causa individual ao bloqueio."""
+        if not isinstance(decisao, str) or not decisao.strip():
+            raise ValueError("decisao_necessaria")
+        revisao = (f"{decisao.strip()}; bloqueio gravado antes do corte da correção do prazo; "
+                   "causa não reconstituída; decisão 0160")
+        liberados = []
+        with self.estado.trava_do_host(HOST):
+            agora = self.relogio.agora()
+            for url, registro in sorted(self.estado.recursos_bloqueados(HOST).items()):
+                if (url.startswith(f"https://{HOST}/api/public/normas?") and isinstance(registro, dict)
+                        and registro.get("motivo") == "transporte_RespostaInvalida"
+                        and registro.get("classe") == "corpo_ou_mime"
+                        and registro.get("evidencia", {}).get("status") == 200
+                        and _anterior_a_correcao(registro.get("desde"), CORRECAO_PRAZO)):
+                    if self.estado.liberar_recurso(HOST, url, revisao, agora):
+                        liberados.append(url)
+        return liberados
+
 
 # Publicação da 1.4.0a7 (decisão 0092), primeira versão que lê `encoding` como objeto único. Bloqueio por
 # `resposta_inesperada` gravado antes disso veio da leitura antiga; depois, não se presume nada (decisão 0093).
 CORRECAO_ENCODING = "2026-11-27T10:08:15+00:00"
+# Corte fixado pela 0160; pressupõe agendamento removido antes deste instante.
+CORRECAO_PRAZO = "2026-12-23T03:00:00+00:00"
 
 
-def _anterior_a_correcao(desde) -> bool:
+def _anterior_a_correcao(desde, corte=CORRECAO_ENCODING) -> bool:
     from datetime import datetime
 
     if not isinstance(desde, str):
@@ -158,7 +179,7 @@ def _anterior_a_correcao(desde) -> bool:
         return False
     if instante.tzinfo is None:
         return False
-    return instante < datetime.fromisoformat(CORRECAO_ENCODING)
+    return instante < datetime.fromisoformat(corte)
 
 
 def normalizar_encoding(payload: dict) -> list | None:

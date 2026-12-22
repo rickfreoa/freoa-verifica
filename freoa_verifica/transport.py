@@ -94,6 +94,10 @@ class RespostaInvalida(TransportError):
     """Resposta HTTP recebida, mas inválida (MIME, framing, codificação): não é falha de conexão."""
 
 
+class PrazoAposInicio(RespostaInvalida):
+    """Prazo total esgotado após início da resposta; transitório, sem repetição (0160)."""
+
+
 class TooLarge(RespostaInvalida):
     """Corpo declarado ou baixado acima do limite."""
 
@@ -1912,7 +1916,8 @@ def _classificar(exc: BaseException, estado: _EstadoChamada) -> tuple[BaseExcept
     if isinstance(exc, TransportError):
         falha: BaseException = exc
         if type(exc) in (TransportError, Timeout) and estado.resposta_iniciada:
-            falha = RespostaInvalida(str(exc), http=exc.http)
+            tipo = PrazoAposInicio if type(exc) is Timeout else RespostaInvalida
+            falha = tipo(str(exc), http=exc.http)
             falha.__cause__ = exc.__cause__ or exc
     elif isinstance(exc, (OSError, TimeoutError, ssl.SSLError, http.client.HTTPException)):
         if estado.lento:
@@ -1970,7 +1975,7 @@ def _fetch_once(url: str, *, estado: _EstadoChamada | None = None, **kw) -> Resp
     | prazo/reset com cabeçalho incompleto       | sim (qualquer    | resposta_inesperada  | não       |
     |  (≥1 byte lido do soquete)                 |  byte)           |                      |           |
     | RemoteDisconnected (fechou sem nenhum byte)| não              | fonte_fora           | sim       |
-    | prazo esgotado no corpo (aqui ou em fetch) | sim              | resposta_inesperada  | não       |
+    | PrazoAposInicio (corpo ou controlador)    | sim              | resposta_inesperada  | não       |
     | BlockedHost (política, redirecionamento)   | n/a              | recusa de política   | não       |
     | Timeout (prazo/DNS/soquete antes do status)| não              | fonte_fora           | sim       |
     | TransportError (conexão, TLS, reset)       | não              | fonte_fora           | sim       |
@@ -2195,7 +2200,7 @@ def _percorrer(
                 if slow.is_set():
                     raise TransporteLento("Taxa de leitura abaixo do mínimo", http=_failure_http(response))
                 if timed_out.is_set() or time.monotonic() >= deadline:
-                    raise RespostaInvalida(
+                    raise PrazoAposInicio(
                         "Prazo de captura esgotado após o início da resposta",
                         http=_failure_http(response),
                     )
@@ -2219,7 +2224,7 @@ def _percorrer(
             if slow.is_set():
                 raise TransporteLento("Taxa de leitura abaixo do mínimo", http=_failure_http(response))
             if timed_out.is_set() or time.monotonic() >= deadline:
-                raise RespostaInvalida(
+                raise PrazoAposInicio(
                     "Prazo de captura esgotado após o início da resposta",
                     http=_failure_http(response),
                 )

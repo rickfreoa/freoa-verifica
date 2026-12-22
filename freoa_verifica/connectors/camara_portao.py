@@ -55,7 +55,8 @@ def classificar(exc: Unavailable) -> str:
         return TRES_XX
     if exc.reason.startswith("transporte_") and exc.categoria is None:
         return DESFECHO_DESCONHECIDO
-    if exc.categoria == "fonte_fora" or exc.reason.startswith("http_5"):
+    if (exc.categoria == "fonte_fora" or exc.reason.startswith("http_5")
+            or exc.reason == "transporte_PrazoAposInicio"):
         return TRANSITORIA
     if exc.reason == "corpo_vazio" or (exc.reason.startswith("transporte_") and exc.categoria == "resposta_inesperada"):
         return CORPO_MIME

@@ -42,7 +42,7 @@ O conector `camara_legin` deixa de responder `ativacao_ao_vivo_pendente` e passa
 |---|---|---|---|
 | 401, 403, 429, desafio (inclusive com HTTP 200), robots proibindo | host | persistente | só por decisão registrada (comando com identificador da decisão), seguida de nova leitura de robots |
 | qualquer 3xx, corpo vazio, MIME ou perfil incompatível | recurso (URL) persistente; host pelo restante da chamada ou da sessão do instrumento | persistente para o recurso | revisão registrada do recurso |
-| timeout, 5xx, ausência de resposta, falha de conexão | host | 1 h | automática após 1 h, com nova leitura de robots se expirada |
+| timeout (inclusive `transporte_PrazoAposInicio`, decisão 0160), 5xx, ausência de resposta, falha de conexão | host | 1 h | automática após 1 h, com nova leitura de robots se expirada |
 | robots ausente, malformado ou inconclusivo, `Crawl-delay` inválido | host (conteúdo e termo) | até leitura válida | decorrida 1 h, uma única tentativa de revalidação só de `/robots.txt`, sob a trava e o ritmo; se falhar, próxima tentativa após o dobro do prazo anterior, até 24 h; conteúdo e termo permanecem bloqueados até persistir política válida |
 | falha local de persistência ou de interpretação | chamada (ou sessão do instrumento) | não persiste | nova chamada |
 | teto de sessão/chamada atingido | sessão/chamada | não persiste | nova sessão/chamada |
