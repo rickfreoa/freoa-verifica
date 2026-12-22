@@ -1340,7 +1340,9 @@ def _validar_framing(response, cru: bytes) -> int | None:
 _AMOSTRA_DESAFIO = 65536
 
 
-def _desafio_na_resposta(response, *, fonte: str | None = None) -> str | None:
+def _desafio_na_resposta(
+    response, *, fonte: str | None = None, estado: _EstadoChamada | None = None,
+) -> str | None:
     """Tipo de desafio visto em resposta de erro (cabeçalho de borda ou amostra do corpo).
 
     Lê em laço até 64 KiB ou o fim do corpo, qualquer que seja a fragmentação, e procura o marcador
@@ -1361,6 +1363,9 @@ def _desafio_na_resposta(response, *, fonte: str | None = None) -> str | None:
                 break
             amostra += bloco
     except (OSError, http.client.HTTPException, ValueError) as exc:
+        if estado is not None and isinstance(exc, (OSError, http.client.HTTPException)):
+            # Conserva a causa crua para distinguir prazo/taxa de framing em `_classificar`.
+            raise
         # Impossível examinar não é "sem marcador" (FIX10/F-13): erro de framing/protocolo propaga.
         raise RespostaInvalida(
             f"Corpo da resposta de erro ilegível: {exc}", http=_failure_http(response)
@@ -1923,7 +1928,13 @@ def _classificar(exc: BaseException, estado: _EstadoChamada) -> tuple[BaseExcept
         if estado.lento:
             falha = TransporteLento("Taxa de leitura abaixo do mínimo")
         elif estado.resposta_iniciada:
-            falha = RespostaInvalida(str(exc))
+            prazo_vencido = (
+                isinstance(exc, TimeoutError)
+                or estado.expirou
+                or (isinstance(exc, OSError) and time.monotonic() >= estado.prazo)
+            )
+            tipo = PrazoAposInicio if prazo_vencido else RespostaInvalida
+            falha = tipo(str(exc))
         elif (
             isinstance(exc, TimeoutError) or estado.expirou or time.monotonic() >= estado.prazo
         ):
@@ -2096,6 +2107,10 @@ def _percorrer(
             if session is not None:
                 session.absorb_response(url, response)
             cru, estado.cru = bytes(estado.cru or b""), None
+            if estado.expirou and not cru.endswith(b"\r\n\r\n"):
+                # HTTPResponse.begin pode aceitar EOF nos cabeçalhos após shutdown do prazo.
+                # A exceção crua mantém a precedência de taxa e a classificação da 0160.
+                raise http.client.IncompleteRead(cru)
             declared_size = _validar_framing(response, cru)  # todo status, antes de qualquer classificação
             # Único ponto, qualquer status (FIX14/F-18): o transporte não decodifica corpo comprimido, e
             # "não examinei" nunca vale "sem marcador"; logo, qualquer codificação além de identity é inválida.
@@ -2107,7 +2122,7 @@ def _percorrer(
                 )
             if response.status in (301, 302, 303, 307, 308):
                 # Desafio no salto (cabeçalho de borda ou corpo): não segue Location (FIX16/F-21).
-                desafio = _desafio_na_resposta(response, fonte=fonte)
+                desafio = _desafio_na_resposta(response, fonte=fonte, estado=estado)
                 if desafio:
                     saltos[-1]["desafio"] = desafio  # a guarda bloqueia este host, apesar do status de redirecionamento
                     raise HTTPStatusError(response.status, http=_failure_http(response), desafio=desafio)
@@ -2154,7 +2169,7 @@ def _percorrer(
                 raise HTTPStatusError(
                     response.status,
                     http=_failure_http(response),
-                    desafio=_desafio_na_resposta(response, fonte=fonte),
+                    desafio=_desafio_na_resposta(response, fonte=fonte, estado=estado),
                 )
             raw_type = response.getheader("Content-Type", "") or ""
             if "," in raw_type:

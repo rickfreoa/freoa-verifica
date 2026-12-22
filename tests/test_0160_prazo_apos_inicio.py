@@ -2,6 +2,7 @@
 import http.client
 import io
 import json
+import ssl
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 
@@ -14,6 +15,151 @@ from freoa_verifica.connectors.challenge import map_transport_error
 from freoa_verifica.connectors.guarda import da_chamada
 from tests._camara_util import BUSCA, RelogioFalso, Transporte, portao, robots_resp
 from tests.test_0093_ua_e_recursos_do_parser import API, API2
+
+
+CASOS_CRUS = [
+    pytest.param(OSError("fechado"), True, 100, tr.PrazoAposInicio, id="P1"),
+    pytest.param(TimeoutError("prazo"), False, 100, tr.PrazoAposInicio, id="P2"),
+    pytest.param(http.client.IncompleteRead(b"x"), True, 100, tr.PrazoAposInicio, id="P3"),
+    pytest.param(ssl.SSLError("fechado"), True, 100, tr.PrazoAposInicio, id="P4"),
+    pytest.param(OSError("fechado"), False, 161, tr.PrazoAposInicio, id="P5"),
+    pytest.param(OSError("reset"), False, 100, tr.RespostaInvalida, id="P6"),
+    *[
+        pytest.param(erro, False, agora, tr.RespostaInvalida, id=f"P7-{nome}-{agora}")
+        for nome, erro in [
+            ("incompleto", http.client.IncompleteRead(b"x")),
+            ("chunk", http.client.HTTPException("Tamanho ou extensão de chunk inválido")),
+        ]
+        for agora in (100, 161)
+    ],
+]
+
+
+@pytest.mark.parametrize("erro,expirou,agora,esperado", CASOS_CRUS)
+@pytest.mark.parametrize("lento", [False, True], ids=["normal", "P8-lento"])
+def test_excecao_crua_apos_inicio(monkeypatch, erro, expirou, agora, esperado, lento):
+    monkeypatch.setattr(tr.time, "monotonic", lambda: agora)
+    estado = tr._EstadoChamada(
+        prazo=160, resposta_iniciada=True, expirou=expirou, lento=lento,
+        http=tr.HTTPMetadata(200),
+    )
+    falha, repetivel = tr._classificar(erro, estado)
+    assert type(falha) is (tr.TransporteLento if lento else esperado)
+    assert falha.http.status_code == 200
+    assert falha.__cause__ is erro
+    assert repetivel is False
+
+
+@pytest.mark.parametrize("erro", [OSError("fechado"), TimeoutError("prazo")])
+def test_p9_prazo_sem_inicio_continua_repetivel(monkeypatch, erro):
+    monkeypatch.setattr(tr.time, "monotonic", lambda: 100)
+    falha, repetivel = tr._classificar(erro, tr._EstadoChamada(prazo=160, expirou=True))
+    assert type(falha) is tr.Timeout
+    assert falha.http is None
+    assert repetivel is True
+
+
+def captura_interrompida(monkeypatch, url, status, *, etapa="corpo", expirar=True):
+    """Dublês sintéticos de conexão/timer: executa o callback real sem threads ou rede."""
+    timers = []
+    estado = tr._EstadoChamada(prazo=160)
+    cabecalho = f"HTTP/1.1 {status} Status\r\nContent-Type: text/plain\r\nContent-Length: 1000\r\n\r\n".encode()
+
+    class Timer:
+        def __init__(self, intervalo, callback):
+            self.callback = callback
+            timers.append(self)
+
+        def start(self):
+            pass
+
+        def cancel(self):
+            pass
+
+    class Socket:
+        def makefile(self, *args):
+            return io.BytesIO(cabecalho + b"x")
+
+    resposta = http.client.HTTPResponse(Socket())
+    resposta.begin()
+
+    def interromper():
+        if expirar:
+            timers[0].callback()
+
+    def ler(n):
+        interromper()
+        raise OSError("soquete fechado durante read1")
+
+    resposta.read1 = ler
+
+    class Conn:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def request(self, *args, **kwargs):
+            pass
+
+        def getresponse(self):
+            estado.resposta_iniciada = True
+            estado.cru = bytearray(cabecalho)
+            if etapa == "status":
+                interromper()
+                raise http.client.BadStatusLine("HTTP/1.1 20")
+            if etapa == "cabecalhos":
+                estado.cru = bytearray(cabecalho[:-2])
+                interromper()
+            return resposta
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(tr.time, "monotonic", lambda: 100)
+    monkeypatch.setattr(tr.threading, "Timer", Timer)
+    monkeypatch.setattr(tr, "validate_url", lambda *a, **kw: ("example.com", "/", "192.0.2.1"))
+    monkeypatch.setattr(tr, "PinnedHTTPSConnection", Conn)
+    with pytest.raises(tr.RespostaInvalida) as capturada:
+        tr._fetch_once(
+            url, estado=estado, method="GET", body=None, caller_headers={},
+            allowed_hosts=frozenset({"example.com"}), allowed_path_prefixes=None,
+            allowed_mimes=frozenset({"text/plain"}), max_bytes=2000,
+            max_redirects=0, deadline=160,
+        )
+    return capturada.value, estado
+
+
+@pytest.mark.parametrize("camara", [False, True], ids=["normas", "camara"])
+@pytest.mark.parametrize("status", [200, 503], ids=["P10", "desafio"])
+def test_prazo_read1_chega_ao_portao(tmp_path, monkeypatch, camara, status):
+    url = BUSCA if camara else API
+    erro, estado = captura_interrompida(monkeypatch, url, status)
+    p, _, relogio, url, host = preparar(tmp_path, map_transport_error(erro, url), camara)
+    with da_chamada(), pytest.raises(Unavailable):
+        p.obter(url)
+    registro = p.estado.bloqueio_do_host(host, relogio.agora())
+    assert registro is not None
+    assert registro["classe"] == "transitoria_1h"
+    assert p.estado.recursos_bloqueados(host) == {}
+    assert type(erro) is tr.PrazoAposInicio
+    assert erro.http.status_code == status
+    assert tr._classificar(erro, estado)[1] is False
+
+
+def test_prazo_na_leitura_do_redirecionamento(monkeypatch):
+    erro, estado = captura_interrompida(monkeypatch, API, 302)
+    assert type(erro) is tr.PrazoAposInicio
+    assert erro.http.status_code == 302
+    assert erro.saltos == [{"url": API, "status": 302}]
+    assert tr._classificar(erro, estado)[1] is False
+    assert map_transport_error(erro, API).reason == "transporte_PrazoAposInicio"
+
+
+@pytest.mark.parametrize("etapa", ["status", "cabecalhos"])
+@pytest.mark.parametrize("expirar", [False, True])
+def test_leitura_parcial_dos_cabecalhos(monkeypatch, etapa, expirar):
+    erro, estado = captura_interrompida(monkeypatch, API, 200, etapa=etapa, expirar=expirar)
+    assert type(erro) is (tr.PrazoAposInicio if expirar else tr.RespostaInvalida)
+    assert tr._classificar(erro, estado)[1] is False
 
 
 def prazo():
