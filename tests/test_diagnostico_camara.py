@@ -5,10 +5,10 @@ from __future__ import annotations
 import importlib.util
 import os
 import socket
-import tempfile
 from pathlib import Path
 
 import pytest
+from tests._temp_externo import temporario_externo
 
 from freoa_verifica.parsers.model import Annotation, Issue, ParsedDocument, Provision, Redaction
 
@@ -396,7 +396,7 @@ def test_saida_so_fora_do_repositorio(capsys):
     assert dc.main(["--saida", str(dentro)]) == 2
     assert not dentro.exists()
     capsys.readouterr()
-    with tempfile.TemporaryDirectory() as externo:  # nunca `tmp_path`: com --basetemp no checkout ele fica dentro
+    with temporario_externo() as externo:  # nunca `tmp_path`: com --basetemp no checkout ele fica dentro
         if Path(externo).resolve().is_relative_to(RAIZ):
             pytest.skip("o diretório temporário do sistema fica dentro do checkout")
         fora = Path(externo) / "relatorio.txt"
@@ -417,7 +417,7 @@ def test_gravar_novo_recusa_arquivo_existente_e_deixa_o_conteudo_intacto(tmp_pat
 
 
 def test_saida_nunca_sobrescreve_nem_passa_por_diretorio_que_leva_ao_checkout(capsys):
-    with tempfile.TemporaryDirectory() as externo:
+    with temporario_externo() as externo:
         ext = Path(externo)
         if ext.resolve().is_relative_to(RAIZ):
             pytest.skip("o diretório temporário do sistema fica dentro do checkout")

@@ -236,7 +236,7 @@ def test_agendar_monta_comando_windows_e_linux(tmp_path, monkeypatch):
     from freoa_verifica import acervo_manutencao as agenda
 
     chamadas: list[list[str]] = []
-    agenda.definir_executar_sistema(lambda cmd: chamadas.append(cmd) or (0, "ok", ""))
+    monkeypatch.setattr(agenda, "_executar_sistema", lambda cmd: chamadas.append(cmd) or (0, "ok", ""))
     monkeypatch.setattr(sys, "platform", "win32")
     monkeypatch.setattr(agenda, "caminho_fv", lambda: Path(r"C:\venv\Scripts\fv.exe"))
     agenda.agendar_instalar(tmp_path, "05:43")
@@ -248,10 +248,14 @@ def test_agendar_monta_comando_windows_e_linux(tmp_path, monkeypatch):
     if hasattr(os, "geteuid") and os.geteuid() == 0:
         monkeypatch.setattr(os, "geteuid", lambda: 1000)  # 0092 recusa root; a sessão de teste pode ser root
     monkeypatch.setattr(agenda.Path, "home", classmethod(lambda cls: tmp_path))  # nunca o ~/.config real
-    agenda.agendar_instalar(tmp_path, "06:00")
+    # Simulamos Linux, mas mkdir(0700) no Windows cria ACL privada inacessivel
+    # ao token restrito. O diretorio de destino herda a ACL do tmp_path.
+    if os.name == "nt":
+        (tmp_path / ".config" / "systemd" / "user").mkdir(parents=True)
+    resultado = agenda.agendar_instalar(tmp_path, "06:00")
+    assert resultado["status"] == "ok", resultado
     assert (tmp_path / ".config" / "systemd" / "user" / "fv-manter.timer").is_file()
     assert any(c[0] == "systemctl" for c in chamadas)
-    agenda.definir_executar_sistema(None)
 
 
 def test_linha_agendada_e_aceita_pelo_parser_do_fv(tmp_path):

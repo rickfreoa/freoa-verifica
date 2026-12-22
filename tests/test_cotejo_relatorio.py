@@ -3,15 +3,18 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from collections import Counter
 from dataclasses import asdict
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from freoa_verifica import cli
 from freoa_verifica.parsers.planalto import parse_planalto
 from freoa_verifica.store import blobs, db
+from tests._temp_externo import temporario_externo
 
 FIX = Path(__file__).parent / "fixtures"
 OBRAS = {
@@ -69,7 +72,14 @@ def semear_cotejo(conn, numero, ano, *, home, corpo=None, status="ok", obtido_em
 
 
 @pytest.fixture
-def home(tmp_path):
+def home(tmp_path, monkeypatch):
+    if os.name == "nt":
+        from freoa_verifica import cotejo_relatorio
+
+        # Python 3.14 cria ACL privada em TemporaryDirectory; o token restrito
+        # precisa de heranca. A copia real do banco/WAL e suas provas permanecem.
+        monkeypatch.setattr(cotejo_relatorio, "tempfile", SimpleNamespace(
+            TemporaryDirectory=lambda **kw: temporario_externo()))
     return tmp_path
 
 

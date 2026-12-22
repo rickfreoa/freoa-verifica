@@ -8,15 +8,20 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
+from tests._temp_externo import temporario_externo
 
 pytestmark = pytest.mark.repositorio
 
 TESTES = Path(__file__).resolve().parent
 # Único arquivo de scripts/ que o job copia (ci.yml).
 PERMITIDO = "instalar-freoa-verifica.ps1"
+# Limite contra travamento, nao meta de desempenho: a selecao passou de
+# aproximadamente 4.660 para 35.603 casos. Compartilhado pelas duas particoes.
+PRAZO_EXECUCAO = 3600
 CAMINHO = re.compile(r"(?:^|[\\/])(?:docs|scripts|freoa_verifica)(?:[\\/]|$)")
 
 
@@ -43,14 +48,14 @@ def _operando_de_caminho(pai: ast.AST | None) -> bool:
     return False
 
 
-def _selecionados(copia: Path) -> dict[str, set[str]]:
-    ambiente = {**os.environ, "PYTHONSAFEPATH": "1"}
+def _selecionados(copia: Path, marcador="not live and not repositorio") -> dict[str, set[str]]:
+    ambiente = _ambiente(copia)
     r = subprocess.run(
-        [sys.executable, "-m", "pytest", "tests", "--collect-only", "-q", "-m", "not live and not repositorio",
-         "-p", "no:cacheprovider"],
+        [sys.executable, "-m", "pytest", "tests", "--collect-only", "-q", "-m", marcador,
+         "-p", "no:cacheprovider", "--rootdir=.", "--basetemp=" + str(copia.parent / "coleta")],
         cwd=copia, env=ambiente, capture_output=True, text=True, timeout=300,
     )
-    assert r.returncode == 0, r.stdout[-2000:] + r.stderr[-2000:]
+    assert r.returncode in (0, 5), r.stdout[-2000:] + r.stderr[-2000:]
     por_arquivo: dict[str, set[str]] = {}
     for linha in r.stdout.splitlines():
         if "::" in linha:
@@ -59,14 +64,20 @@ def _selecionados(copia: Path) -> dict[str, set[str]]:
     return por_arquivo
 
 
+def _ambiente(copia: Path) -> dict[str, str]:
+    return {**os.environ, "PYTHONSAFEPATH": "1", "PYTHONUTF8": "1", "PYTEST_ADDOPTS": "",
+            "TEMP": str(copia.parent), "TMP": str(copia.parent)}
+
+
 def test_selecao_da_wheel_sem_dependencia_de_scripts_ou_pacote_por_caminho(tmp_path):
-    # A factory do pytest preserva ACL herdável no Windows; --basetemp define a raiz externa.
-    copia = tmp_path / "copia"
-    copia.mkdir()
-    shutil.copytree(TESTES, copia / "tests", ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
-    selecao = _selecionados(copia)
-    violacoes = _violacoes(copia, selecao)
-    assert not violacoes, violacoes
+    with temporario_externo() as externo:
+        copia = externo / "copia"
+        copia.mkdir()
+        shutil.copytree(TESTES, copia / "tests", ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+        selecao = _selecionados(copia)
+        assert selecao, "selecao da wheel vazia"
+        violacoes = _violacoes(copia, selecao)
+        assert not violacoes, violacoes
 
 
 def _violacoes(copia: Path, selecao: dict[str, set[str]]) -> list[str]:
@@ -90,23 +101,53 @@ def _violacoes(copia: Path, selecao: dict[str, set[str]]) -> list[str]:
 def test_selecao_ancorada_em_arquivo_roda_na_copia_isolada(tmp_path):
     """Execução efetiva (B2-02): os arquivos que resolvem caminho por `__file__` rodam numa cópia só com
     `tests/` e o instalador, como no job da wheel; leitura de `docs/`, `scripts/` ou do pacote por caminho falha."""
-    copia = tmp_path / "copia"
+    with temporario_externo() as externo:
+        _executar_copia(externo / "copia", tmp_path / "wheel-execucao.txt")
+
+
+def _executar_copia(copia: Path, diagnostico: Path):
     copia.mkdir()
     shutil.copytree(TESTES, copia / "tests", ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
     (copia / "scripts").mkdir()
     shutil.copy(TESTES.parent / "scripts" / PERMITIDO, copia / "scripts" / PERMITIDO)
-    alvos = sorted(a for a in _selecionados(copia) if "__file__" in (copia / a).read_text(encoding="utf-8-sig"))
+    original = _selecionados(copia)
+    alvos = sorted(a for a in original if "__file__" in (copia / a).read_text(encoding="utf-8-sig"))
     alvos = [a for a in alvos if Path(a).name != Path(__file__).name]
-    r = subprocess.run(
-        [sys.executable, "-m", "pytest", *alvos, "-q", "-m", "not live and not repositorio", "-p", "no:cacheprovider"],
-        # Limite contra travamento, não meta de desempenho: o conjunto ancorado em `__file__` cresce a cada
-        # arquivo novo (0085: ~4.660 testes, 12m44s fora da cópia em 15/11/2026, mais a montagem da cópia).
-        cwd=copia, env={**os.environ, "PYTHONSAFEPATH": "1"}, capture_output=True, text=True, timeout=1800,
-    )
-    diagnostico = tmp_path / "wheel-execucao.txt"
-    if r.returncode:
-        diagnostico.write_text(r.stdout + "\nSTDERR:\n" + r.stderr, encoding="utf-8")
-    assert r.returncode == 0, f"Diagnóstico completo: {diagnostico}\n" + r.stdout[-3000:] + r.stderr[-1000:]
+    assert alvos, "selecao ancorada vazia"
+    serial = _selecionados(copia, "not live and not repositorio and serial")
+    paralelo = _selecionados(copia, "not live and not repositorio and not serial")
+    for arquivo in alvos:
+        assert serial.get(arquivo, set()) | paralelo.get(arquivo, set()) == original[arquivo]
+    grupos = [("paralelo", paralelo, ["-n", "4", "--dist=loadfile"], "not serial"),
+              ("serial", serial, [], "serial")]
+    inicio = time.monotonic()
+    diagnostico.write_text("", encoding="utf-8")
+    executados = 0
+    try:
+        for nome, selecao, opcoes, marcador in grupos:
+            arquivos = [a for a in alvos if a in selecao]
+            if not arquivos:
+                continue  # nenhum caso desta particao, comprovado pela coleta
+            comando = [sys.executable, "-m", "pytest", *arquivos, "-v", *opcoes,
+                       "-m", "not live and not repositorio and " + marcador,
+                       "-p", "no:cacheprovider", "--rootdir=.",
+                       "--basetemp=" + str(copia.parent / nome), "--durations=30"]
+            restante = PRAZO_EXECUCAO - (time.monotonic() - inicio)
+            if restante <= 0:
+                raise subprocess.TimeoutExpired(comando, PRAZO_EXECUCAO)
+            r = subprocess.run(comando, cwd=copia, env=_ambiente(copia),
+                               capture_output=True, text=True, timeout=restante)
+            with diagnostico.open("a", encoding="utf-8") as log:
+                log.write(nome + "\n" + r.stdout + "\nSTDERR:\n" + r.stderr)
+            assert r.returncode == 0, f"Diagnostico completo: {diagnostico}\n" + r.stdout[-3000:] + r.stderr[-1000:]
+            executados += 1
+    except subprocess.TimeoutExpired as exc:
+        def texto(valor):
+            return valor.decode("utf-8", errors="replace") if isinstance(valor, bytes) else valor or ""
+        with diagnostico.open("a", encoding="utf-8") as log:
+            log.write(texto(exc.stdout) + "\nSTDERR:\n" + texto(exc.stderr))
+        raise
+    assert executados, "nenhum grupo executado"
 
 
 def test_violacoes_acusa_teste_selecionado_com_caminho(tmp_path):
@@ -128,3 +169,45 @@ def test_detector_docs_so_como_operando_de_caminho():
     assert _caminhos_proibidos(ast.parse('p = Path(__file__).parents[2] / "docs" / "CONTRATO.md"'))
     assert _caminhos_proibidos(ast.parse('open("docs/CONTRATO.md")'))
     assert not _caminhos_proibidos(ast.parse('d = {"docs": []}; x = i.get("docs")'))
+
+
+def test_timeout_da_copia_preserva_diagnostico(tmp_path, monkeypatch):
+    """Um prazo vencido deve deixar a saida parcial para identificar o consumidor lento."""
+    origem = tmp_path / "origem"
+    (origem / "tests").mkdir(parents=True)
+    (origem / "tests" / "test_x.py").write_text("# __file__\ndef test_x(): pass\n", encoding="utf-8")
+    (origem / "scripts").mkdir()
+    (origem / "scripts" / PERMITIDO).write_text("# instalador simulado\n", encoding="utf-8")
+    monkeypatch.setattr(sys.modules[__name__], "TESTES", origem / "tests")
+    monkeypatch.setattr(sys.modules[__name__], "_selecionados", lambda *a: {"tests/test_x.py": {"test_x"}})
+
+    def esgotar(*args, **kwargs):
+        raise subprocess.TimeoutExpired(args[0], 1800, output=b"test_x ainda executando", stderr=b"detalhe")
+
+    monkeypatch.setattr(subprocess, "run", esgotar)
+    with pytest.raises(subprocess.TimeoutExpired):
+        test_selecao_ancorada_em_arquivo_roda_na_copia_isolada(tmp_path)
+    diagnostico = (tmp_path / "wheel-execucao.txt").read_text(encoding="utf-8")
+    assert "test_x ainda executando" in diagnostico and "detalhe" in diagnostico
+
+
+def test_copia_respeita_marcador_serial(tmp_path, monkeypatch):
+    origem = tmp_path / "origem"
+    (origem / "tests").mkdir(parents=True)
+    (origem / "tests" / "conftest.py").write_text(
+        "import pytest\nfrom pathlib import Path\n"
+        "@pytest.hookimpl(trylast=True)\ndef pytest_configure(config):\n"
+        "    config.addinivalue_line('markers', 'serial: sem workers')\n"
+        "    if config.option.basetemp:\n"
+        "        base = Path(config.option.basetemp)\n"
+        "        base.mkdir(parents=True, exist_ok=True)\n"
+        "        config._tmp_path_factory._basetemp = base\n", encoding="utf-8")
+    (origem / "tests" / "test_x.py").write_text(
+        "import os, pytest\n# __file__\n"
+        "@pytest.mark.serial\ndef test_serial():\n    assert 'PYTEST_XDIST_WORKER' not in os.environ\n"
+        "def test_paralelo():\n    assert 'PYTEST_XDIST_WORKER' in os.environ\n", encoding="utf-8")
+    (origem / "scripts").mkdir()
+    (origem / "scripts" / PERMITIDO).write_text("# instalador simulado\n", encoding="utf-8")
+    monkeypatch.setattr(sys.modules[__name__], "TESTES", origem / "tests")
+    with temporario_externo() as externo:
+        _executar_copia(externo / "copia", tmp_path / "serial.txt")

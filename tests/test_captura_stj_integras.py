@@ -17,6 +17,7 @@ from freoa_verifica import captura
 from freoa_verifica.connectors import httputil
 from freoa_verifica.transport import Response
 from tests.fixture_util import validar_inventario
+from tests._temp_externo import temporario_externo
 
 CONJ = "a2cd85cc-1391-4ebc-aeed-a45dd75a7987"  # o conjunto das íntegras (o único que o plano aceita)
 OUTRO_CONJ = "a927747a-2fc9-46f7-be25-c3f12e7d560c"  # um UUID bem formado de OUTRO conjunto do portal (espelhos)
@@ -30,15 +31,10 @@ CAMINHO_PAGINA = "/dataset/integras-de-decisoes-terminativas-e-acordaos-do-diari
 def tmp_path():
     """Pasta temporária FORA do repositório, qualquer que seja o `--basetemp`: a proteção de produção recusa destino de
     sonda dentro do checkout, e este arquivo exercita justamente essa fronteira."""
-    import shutil
-    import tempfile
     raiz = Path(__file__).resolve().parents[1]
-    base = Path(tempfile.mkdtemp(prefix="fv-stj-")).resolve()
-    assert raiz != base and raiz not in base.parents, "TMPDIR dentro do repositório"
-    try:
+    with temporario_externo() as base:
+        assert raiz != base and raiz not in base.parents, "TMPDIR dentro do repositório"
         yield base
-    finally:
-        shutil.rmtree(base, ignore_errors=True)
 
 
 def _rec(arquivo="metadados20230518.json", conjunto=CONJ, recurso=REC):
@@ -439,12 +435,14 @@ def test_o_portao_recusa_outras_portas_esquemas_e_credenciais(envios, tmp_path, 
 
 
 def test_dois_processos_de_verdade_somam_no_mesmo_teto_e_respeitam_o_intervalo(tmp_path):
-    import multiprocessing
-    ctx = multiprocessing.get_context("spawn")
+    from concurrent.futures import ThreadPoolExecutor
     home, notas = tmp_path / "estado", tmp_path / "notas.txt"
     intervalo = 0.6
-    with ctx.Pool(4) as pool:
-        resultados = pool.starmap(_trabalhar_stj, [(str(home), str(notas), 4, intervalo, i) for i in range(6)])
+    # Cada tarefa abre um interpretador real; threads apenas aguardam os filhos.
+    # Nao dependemos dos named pipes privados de multiprocessing no Windows.
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        futuros = [pool.submit(_trabalhar_stj, str(home), str(notas), 4, intervalo, i) for i in range(6)]
+        resultados = [f.result() for f in futuros]
     # teto 4 = o robots + 3 pedidos de conteúdo; os outros 3 processos são recusados pelo teto compartilhado
     assert sorted(resultados) == ["ok", "ok", "ok", "teto_diario", "teto_diario", "teto_diario"]
     linhas = [ln.split() for ln in notas.read_text(encoding="utf-8").splitlines()]
@@ -458,8 +456,16 @@ def test_dois_processos_de_verdade_somam_no_mesmo_teto_e_respeitam_o_intervalo(t
 
 
 def _trabalhar_stj(*args):
-    from tests.stj_portao_helper import trabalhar
-    return trabalhar(*args)
+    import subprocess
+
+    codigo = ("import json, sys; sys.path.insert(0, sys.argv[1]); "
+              "from tests.stj_portao_helper import trabalhar; "
+              "print(json.dumps(trabalhar(*json.loads(sys.argv[2]))))")
+    r = subprocess.run([sys.executable, "-X", "utf8", "-c", codigo,
+                        str(Path(__file__).resolve().parents[1]), json.dumps(args)],
+                       capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0, r.stdout + r.stderr
+    return json.loads(r.stdout)
 
 
 def test_o_recibo_do_robots_pedido_explicitamente_e_datado_no_instante_do_envio(envios, monkeypatch, tmp_path):
@@ -1107,6 +1113,10 @@ def _script_fixture(monkeypatch, fx):
     sys.modules[spec.name] = mod
     spec.loader.exec_module(mod)
     monkeypatch.setattr(mod, "FIXTURES", fx)
+    import os
+    if os.name == "nt":
+        from types import SimpleNamespace
+        monkeypatch.setattr(mod, "tempfile", SimpleNamespace(TemporaryDirectory=temporario_externo))
     return mod
 
 
