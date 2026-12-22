@@ -65,3 +65,24 @@ A opção combina com `--liberar-recursos-do-parser`; `recursos_liberados` lista
 A reabertura do host mantém a regra atual. A semeadura conserva o parcial e pode retomar
 após a expiração de uma hora. Sem diagnóstico de rede nesta task; liberação e semeadura
 reais dependem da rc3 e do roteiro do supervisor.
+
+## Adendo de 22/12/2026 — leitura bloqueada (tprz2)
+
+O temporizador fecha o soquete para interromper a leitura bloqueada. A exceção crua
+resultante ainda era convertida em `RespostaInvalida`, mesmo com `estado.expirou`,
+dependendo da corrida com o controlador externo. Aplica-se a tabela acima também a
+esse caminho: após início, `TimeoutError`, `estado.expirou` ou `OSError` com relógio
+no prazo ou além dele produzem `PrazoAposInicio`, sem repetição e preservando o status
+disponível. `estado.lento` mantém precedência; antes do primeiro byte nada muda.
+
+A leitura de desafio, inclusive no redirecionamento, preserva a exceção crua até a
+classificação. Cabeçalhos incompletos aceitos pelo parser HTTP após o fechamento do
+soquete pelo temporizador também passam pela classificação de prazo. Sem vencimento
+marcado, falhas HTTP de framing continuam inválidas mesmo com relógio além do prazo.
+MIME, tamanho, codificação e framing já identificados como inválidos não são
+reclassificados. Não mudam limites, repetição, versões de parser ou de derivados.
+
+O alcance é o transporte: permanece a precedência específica de status 3xx nos
+portões, que os classifica como redirecionamento antes da classe transitória. Os
+testes de integração com status 200 e 503 comprovam `transitoria_1h` no host, sem
+bloqueio de recurso. Nenhuma regra nova ou alteração dos portões integra este adendo.
