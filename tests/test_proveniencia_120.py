@@ -66,7 +66,10 @@ def test_published_pin():
          "versao_pacote_min": "1.4.0rc1", "derived_version": 14},
         {"arquivo": "freoa-verifica-snapshot-20261220-1.4.0rc2.tar.gz",
          "sha256": "7827a1c96ee468994ce0f7ab6b7d1cfd7ebdfab0f491a5f38e8be2d57ec4da10",
-         "versao_pacote_min": "1.4.0rc2", "derived_version": 14}]
+         "versao_pacote_min": "1.4.0rc2", "derived_version": 14},
+        {"arquivo": "freoa-verifica-snapshot-20261223-1.4.0rc3.tar.gz",
+         "sha256": "eccee62ee037fbe4cfa782c577509fbd8fc40fb8028ec0fd54b943198fcf52f5",
+         "versao_pacote_min": "1.4.0rc3", "derived_version": 14}]
 
 
 @pytest.mark.parametrize("packed", [True, False])
