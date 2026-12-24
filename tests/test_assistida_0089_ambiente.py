@@ -471,7 +471,7 @@ def test_limpeza_arquivo_bloqueado_e_recuperacao(tmp_path, monkeypatch, capsys, 
                 a.limpar_diretorio(perfil, perfil.parent)
             assert len(tentativas) == a.TENTATIVAS_LIMPEZA
             assert (perfil / ".limpeza-pendente").is_file()
-            assert str(perfil) in capsys.readouterr().out
+            assert str(perfil) in capsys.readouterr().err
     assert agora[0] < 2
     novo = a.preparar_diretorio(tmp_path)
     assert not perfil.exists() and novo.exists() and fora.read_bytes() == b"intocado"
@@ -488,7 +488,7 @@ def test_limpeza_falha_de_enumeracao_preserva_perfil(tmp_path, monkeypatch, caps
     with pytest.raises(a.RecusaSessao, match="LIMPEZA_ASSISTIDA_PENDENTE"):
         a.limpar_diretorio(perfil, tmp_path)
     assert perfil.exists() and (perfil / ".limpeza-pendente").is_file()
-    assert "LIMPEZA_ASSISTIDA_PENDENTE" in capsys.readouterr().out
+    assert "LIMPEZA_ASSISTIDA_PENDENTE" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("job", [True, False])

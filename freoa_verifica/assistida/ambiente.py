@@ -7,6 +7,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import threading
 import time
 from ctypes import wintypes as w
@@ -289,7 +290,7 @@ def _marcar_limpeza_pendente(path, motivo):
     except (OSError, RecusaSessao):
         # O próprio nome sessao-0089-* também é a marca de recuperação (§3.7).
         pass
-    print(f"LIMPEZA_ASSISTIDA_PENDENTE: {path} | {motivo}")
+    print(f"LIMPEZA_ASSISTIDA_PENDENTE: {path} | {motivo}", file=sys.stderr)
 
 
 def limpar_diretorio(path, raiz):
