@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import hashlib
 import math
+import os
 import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -12,7 +13,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import urlsplit
 
-from freoa_verifica import indice_federal, revalidacao
+from freoa_verifica import __version__, indice_federal, revalidacao
 from freoa_verifica.aliases import WorkKey
 from freoa_verifica.connectors.base import Unavailable, sob_guarda
 from freoa_verifica.identity import IdentityMismatch, validate_identity
@@ -31,6 +32,70 @@ class RelatorioCarga:
     interrompido: str | None
     retencoes: tuple[dict, ...]
     motivo: str | None = None
+    retencoes_liberadas: tuple[str, ...] = ()
+
+
+CORTE_0162 = "2026-12-27T03:00:00+00:00"
+
+
+def liberar_retencoes_identidade(conn, home, decisao, *, agora=None):
+    """Registra a autorização antes de remover; recibo e remoção no mesmo commit.
+
+    O JSONL é o diário de autorizações. A chave em meta confirma a aplicação
+    atômica ao banco, inclusive se o processo morrer entre fsync e commit.
+    """
+    if not isinstance(decisao, str) or not decisao.strip():
+        raise ValueError("decisao_necessaria")
+    if conn.in_transaction:
+        raise ValueError("liberação exige conexão sem transação pendente")
+    agora = agora or datetime.now(timezone.utc)
+    corte = datetime.fromisoformat(CORTE_0162)
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        linhas = []
+        for r in conn.execute("SELECT urn, motivo, data, tentativas FROM carga_retencao "
+                              "WHERE motivo=? ORDER BY urn", ("identidade_nao_declarada",)):
+            data = revalidacao.instante(r["data"])
+            if data is not None and data < corte:
+                linhas.append(dict(r))
+        if not linhas:
+            conn.rollback()
+            return ()
+        caminho = Path(home) / "carga-liberacoes.jsonl"
+        with caminho.open("a+b") as diario:
+            diario.seek(0)
+            anteriores = [json.loads(linha) for linha in diario]
+            diario.seek(0, 2)
+            inicio = diario.tell()
+            try:
+                for linha in linhas:
+                    # Uma autorização durável anterior a um commit interrompido
+                    # pode ser reaplicada sem duplicar o diário.
+                    registro = next((r for r in anteriores if all(r.get(k) == v for k, v in linha.items())
+                                     and r.get("decisao") == decisao), None)
+                    if registro is None:
+                        registro = {**linha, "decisao": decisao, "instante": agora.isoformat(), "versao": __version__}
+                        diario.write((json.dumps(registro, ensure_ascii=False) + "\n").encode("utf-8"))
+                    valor = json.dumps(registro, ensure_ascii=False, sort_keys=True)
+                    chave = "carga_liberacao_0162:" + hashlib.sha256(valor.encode("utf-8")).hexdigest()
+                    conn.execute("INSERT OR IGNORE INTO meta(key, value) VALUES (?, ?)", (chave, valor))
+                    conn.execute("DELETE FROM carga_retencao WHERE urn=?", (linha["urn"],))
+                diario.flush()
+                os.fsync(diario.fileno())
+                conn.commit()
+            except BaseException:
+                # Só desfaz o diário enquanto o banco mantém a transação e
+                # seu lock. Commit efetivo seguido de interrupção deve manter
+                # as autorizações dos recibos já confirmados.
+                if conn.in_transaction:
+                    diario.truncate(inicio)
+                    diario.flush()
+                    os.fsync(diario.fileno())
+                raise
+        return tuple(linha["urn"] for linha in linhas)
+    finally:
+        if conn.in_transaction:
+            conn.rollback()
 
 
 def _chave(item):
@@ -483,7 +548,8 @@ def renovar_nucleo(svc, conn, orcamento, dias, *, dormir=None):
     return resultado
 
 
-def carregar(svc, conn, orcamento, fase, ate=None, *, limite=None, dormir=time.sleep) -> RelatorioCarga:
+def carregar(svc, conn, orcamento, fase, ate=None, *, limite=None, dormir=time.sleep,
+             liberar_retencoes_de_identidade=False, decisao=None) -> RelatorioCarga:
     if fase not in {"nucleo", "leis"}:
         raise ValueError("fase deve ser nucleo ou leis; decretos são sob demanda")
     if ate is not None and (fase != "leis" or isinstance(ate, bool) or not isinstance(ate, (int, float))
@@ -496,6 +562,11 @@ def carregar(svc, conn, orcamento, fase, ate=None, *, limite=None, dormir=time.s
     capturados = tentados = 0
     interrompido = motivo = None
     agora = datetime.now(timezone.utc)
+    liberadas = ()
+    if liberar_retencoes_de_identidade:
+        if svc._read_only:
+            raise ValueError("liberação exige home gravável")
+        liberadas = liberar_retencoes_identidade(conn, svc.home, decisao, agora=agora)
     fila = [i for i in indice_federal.proximos(conn, len(_itens(conn))) if _fase(i, fase)]
     if svc._read_only:
         interrompido = motivo = "offline"
@@ -613,4 +684,4 @@ def carregar(svc, conn, orcamento, fase, ate=None, *, limite=None, dormir=time.s
                      if r["urn"] in faltam)
     ausentes_nucleo = max(0, parte.get("total", 0) - parte.get("capturados", 0) - len(faltam)) if fase == "nucleo" else 0
     return RelatorioCarga(capturados, len(retencoes), len(faltam) - len(retencoes) + ausentes_nucleo,
-                          interrompido, retencoes, motivo)
+                          interrompido, retencoes, motivo, liberadas)

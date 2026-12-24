@@ -224,6 +224,8 @@ def build_parser() -> argparse.ArgumentParser:
     pcarga.add_argument("--fase", required=True, choices=("nucleo", "leis"))
     pcarga.add_argument("--ate", type=float)
     pcarga.add_argument("--limite", type=int)
+    pcarga.add_argument("--liberar-retencoes-de-identidade", action="store_true")
+    pcarga.add_argument("--decisao", help="decisão registrada de liberação (0162)")
     _add_json_flag(pcarga)
     pcob = ac.add_parser("cobertura", help="cobertura de capturas no índice federal")
     _add_json_flag(pcob)
@@ -676,7 +678,9 @@ def main(argv: list[str] | None = None) -> None:
 
                 try:
                     rel = carregar(svc, svc.conn, Orcamento(svc.home / "orcamento_planalto.json"),
-                                   args.fase, args.ate, limite=args.limite)
+                                   args.fase, args.ate, limite=args.limite,
+                                   liberar_retencoes_de_identidade=args.liberar_retencoes_de_identidade,
+                                   decisao=args.decisao)
                 except ValueError as exc:
                     parser.error(str(exc))
                 _print_result(asdict(rel), as_json=as_json, titulo="Carga de diplomas")
