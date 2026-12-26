@@ -5,7 +5,6 @@ from __future__ import annotations
 from freoa_verifica.parsers.html_devices import (
     DEFAULT_MAX_INPUT_BYTES,
     DEFAULT_MAX_NESTING,
-    PARSER_VERSION,
     decode_html_bytes,
     parse_html_devices,
 )
@@ -13,6 +12,7 @@ from freoa_verifica.parsers.model import Issue, ParsedDocument
 from freoa_verifica.parsers.sentinel import run_sentinels
 
 DEFAULT_BASE = "https://www.planalto.gov.br/ccivil_03/leis/"
+PARSER_VERSION = "1.2.15"  # 0161: epígrafe sob o cabeçalho institucional de 2023.
 
 
 def parse_planalto(

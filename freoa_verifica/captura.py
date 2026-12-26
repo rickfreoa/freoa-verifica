@@ -928,7 +928,11 @@ def _importar_navegador_0148(recibo: Path, corpo: Path, chave: str, fixtures: Pa
               "navegador_automatizado"}
     if set(meta) != campos:
         raise ValueError("campos_recibo_divergentes")
-    if meta["url"] != KNOWN_URLS["CF:1988"][0]:
+    if meta["url"] not in (
+        KNOWN_URLS["CF:1988"][0],
+        "https://www.planalto.gov.br/ccivil_03/_ato2023-2026/2023/lei/l14711.htm",
+        "https://www.planalto.gov.br/ccivil_03/_ato2023-2026/2024/lei/l14801.htm",
+    ):
         raise ValueError("url_fora_da_lista_0148")
     nome = meta["arquivo"]
     if not isinstance(nome, str) or Path(nome).name != nome:
