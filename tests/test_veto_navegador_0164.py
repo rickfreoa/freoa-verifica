@@ -229,6 +229,36 @@ def test_reuso_id_entre_etapas_nao_apaga_historico(ad):
     recusar(ad)
 
 
+@pytest.mark.parametrize("repeticoes", [1, 2])
+def test_repeticao_apos_veto_elegivel_sem_nova_falha_recusa(ad, repeticoes):
+    misto(ad)
+    falhar(ad)
+    assert ad.resultado().body == BODY
+    # Sem nova falha: somente a unicidade pode invalidar este veto elegível.
+    for _ in range(repeticoes):
+        misto(ad)
+    recusar(ad)
+
+
+@pytest.mark.parametrize("repeticoes", [1, 2])
+def test_repeticao_apos_veto_robots_sem_nova_falha_recusa(repeticoes):
+    ad = adapter()
+    try:
+        ad.abrir_navegacao("https://www.planalto.gov.br/robots.txt", "cdp")
+        misto(ad)
+        falhar(ad)
+        ad.abrir_navegacao(URL, "cdp")
+        request(ad)
+        entregar(ad)
+        assert ad.resultado().body == BODY
+        # A repetição no documento invalida o veto de robots, sem outra falha.
+        for _ in range(repeticoes):
+            misto(ad)
+        recusar(ad)
+    finally:
+        ad.descartar()
+
+
 def test_trilha_desligada_sem_arquivo(ad, tmp_path, monkeypatch):
     monkeypatch.delenv("FV_0098_DIAGNOSTICO_CDP", raising=False)
     monkeypatch.chdir(tmp_path)
