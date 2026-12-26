@@ -322,6 +322,14 @@ class DiagnosticoCDP:
         except OSError:
             pass  # Evidência incompleta, nunca convalida saída.
 
+    def marcar(self, evento, **dados):
+        linha = {"evento": evento, "monotonic_s": time.monotonic(), **dados}
+        try:
+            with self.path.open("a", encoding="utf-8") as arquivo:
+                arquivo.write(json.dumps(linha, sort_keys=True) + "\n")
+        except OSError:
+            pass  # Trilha incompleta nunca altera o desfecho.
+
     def fechar(self):
         for _, _, reserva in self.pendentes:
             if self.sessao:
@@ -553,7 +561,12 @@ class _RespostaFetch:
 
 def componentes_admitidos(perfil, navegador):
     """IDs do inventário 0089 §2.2(3)(c), só no perfil dedicado."""
-    a.inventariar(perfil, navegador)
+    try:
+        a.inventariar(perfil, navegador)
+    except a.RecusaSessao as exc:
+        if not str(exc).startswith("INVENTARIO_ASSISTIDO_INDISPONIVEL_"):
+            raise
+        raise type(exc)(f"{exc}_APOS_ASSENTAMENTO") from None
     admitidos = set()
     try:
         for nome in ("Secure Preferences", "Preferences"):
@@ -565,8 +578,10 @@ def componentes_admitidos(perfil, navegador):
                         and caminho.resolve().is_relative_to(navegador.parent.resolve())
                         and re.fullmatch(r"[a-p]{32}", ident)):
                     admitidos.add(ident)
-    except (OSError, ValueError, TypeError, KeyError, AttributeError):
-        raise a.RecusaSessao("INVENTARIO_ASSISTIDO_INDISPONIVEL") from None
+    except OSError:
+        raise a.RecusaSessao("INVENTARIO_ASSISTIDO_INDISPONIVEL_COMPONENTES_LEITURA") from None
+    except (ValueError, TypeError, KeyError, AttributeError):
+        raise a.RecusaSessao("INVENTARIO_ASSISTIDO_INDISPONIVEL_COMPONENTES_FORMATO") from None
     return admitidos
 
 
@@ -1325,7 +1340,25 @@ class AdaptadorNavegador(AdaptadorCDP):
             or self.network_id_principal != self.rid_documento or self.resposta_sem_decisao
             or self.pedidos_observados - self.pedidos_decididos.keys()
         ):
-            raise a.RecusaSessao("PEDIDO_NAVEGADOR_SEM_DECISAO")
+            # Só nomeia a recusa (0163): a primeira subcondição verdadeira, nesta ordem.
+            nao_decididos = self.pedidos_observados - self.pedidos_decididos.keys()
+            subcondicoes = (
+                ("principal_nao_emitido", "PEDIDO_NAVEGADOR_SEM_DECISAO_PRINCIPAL_NAO_EMITIDO",
+                 not self.pedido_principal_emitido),
+                ("continuacao_nao_confirmada", "PEDIDO_NAVEGADOR_SEM_DECISAO_CONTINUACAO_NAO_CONFIRMADA",
+                 not self.pedido_confirmado),
+                ("network_id_divergente", "PEDIDO_NAVEGADOR_SEM_DECISAO_NETWORK_ID_DIVERGENTE",
+                 self.network_id_principal != self.rid_documento),
+                ("resposta_sem_decisao", "PEDIDO_NAVEGADOR_SEM_DECISAO_RESPOSTA_SEM_DECISAO",
+                 bool(self.resposta_sem_decisao)),
+                ("observado_nao_decidido", "PEDIDO_NAVEGADOR_SEM_DECISAO_OBSERVADO_NAO_DECIDIDO",
+                 bool(nao_decididos)),
+            )
+            if self.diagnostico:
+                self.diagnostico.marcar(
+                    "pedido.recusa", observados_nao_decididos=len(nao_decididos),
+                    **{campo: valor for campo, _, valor in subcondicoes})
+            raise a.RecusaSessao(next(codigo for _, codigo, valor in subcondicoes if valor))
         if len(cursos) != 1 or cursos[0].admitida is None or cursos[0].chave not in self.cabecalhos_conferidos:
             raise a.RecusaSessao("PROVA_NAVEGADOR_INCOMPLETA")
         c = cursos[0].admitida
@@ -1430,6 +1463,11 @@ def executar(url, *, home=None):
     with a.lock_sessao(raiz), ExitStack() as limpeza:
         path = a.preparar_diretorio(home)
         encerramento = None
+        def marcar_recusa(_tipo, exc, _traco):
+            # Registrado primeiro, roda por último: vê o motivo que de fato sai.
+            if isinstance(exc, a.RecusaSessao) and encerramento and encerramento.diagnostico:
+                encerramento.diagnostico.marcar("sessao.recusa", codigo=str(exc))
+        limpeza.push(marcar_recusa)
         def limpar_perfil():
             if encerramento is None:
                 a.limpar_diretorio(path, raiz)
@@ -1454,6 +1492,7 @@ def executar(url, *, home=None):
         encerramento = EncerramentoAtivo(proc)
         if os.environ.get("FV_0098_DIAGNOSTICO_CDP") == "1":
             encerramento.diagnostico = DiagnosticoCDP(home / (path.name + "-cdp.jsonl"), sessao)
+            encerramento.diagnostico.marcar("sessao.inicio")
         recursos = ExitStack()
         limpeza.callback(recursos.close)
         # Registra imediatamente: falha ao construir canal/adaptador também mata o Job.
