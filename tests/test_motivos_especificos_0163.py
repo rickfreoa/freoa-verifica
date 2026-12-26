@@ -3,6 +3,7 @@
 import json
 import re
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -174,3 +175,60 @@ def test_recusa_de_pedido_sem_gravacao_mantem_o_motivo(capturado, tmp_path):
     capturado.diagnostico = n.DiagnosticoCDP(tmp_path / "ausente" / "cdp.jsonl")
     capturado.pedido_confirmado = False
     assert recusa(capturado.resultado) == PED + "CONTINUACAO_NAO_CONFIRMADA"
+
+
+def levantar(codigo):
+    def falhar(*_, **__):
+        raise a.RecusaSessao(codigo)
+    return falhar
+
+
+@pytest.mark.parametrize("ponto", [
+    "validar_url", "navegador_instalado", "conferir_politicas", "lock_sessao", "preparar_diretorio", "lancar_pipe",
+    "motor",
+])
+@pytest.mark.parametrize("ligada", [True, False], ids=["ligada", "desligada"])
+def test_recusa_antes_da_sessao_deixa_trilha(tmp_path, monkeypatch, ponto, ligada):
+    from contextlib import nullcontext
+
+    if ligada:
+        monkeypatch.setenv("FV_0098_DIAGNOSTICO_CDP", "1")
+    else:
+        monkeypatch.delenv("FV_0098_DIAGNOSTICO_CDP", raising=False)
+    home = tmp_path / "home"
+    (tmp_path / "Default").mkdir()
+    monkeypatch.setattr(a, "navegador_instalado", lambda _: ("brave", tmp_path / "brave.exe"))
+    monkeypatch.setattr(a, "conferir_politicas", lambda _: None)
+    monkeypatch.setattr(a, "proteger_diretorio", lambda _: None)
+    monkeypatch.setattr(a, "lock_sessao", lambda _: nullcontext())
+    monkeypatch.setattr(a, "preparar_diretorio", lambda _: tmp_path)
+    monkeypatch.setattr(a, "limpar_diretorio", lambda *_: None)
+    monkeypatch.setattr(a, "Vigilancia", lambda *_: None)
+    monkeypatch.setattr(a, "ObservadorWindows", lambda *_: SimpleNamespace(fechar=lambda: None))
+    codigo = f"RECUSA_SINTETICA_{ponto.upper()}"
+    if ponto == "motor":
+        codigo = "MOTOR_NAVEGADOR_RECUSADO"
+        monkeypatch.setattr(a, "navegador_instalado", lambda _: ("chrome", tmp_path / "chrome.exe"))
+    else:
+        monkeypatch.setattr(n if ponto == "validar_url" else a, ponto, levantar(codigo))
+    url = "https://portaldalegislacao.presidencia.gov.br/robots.txt"
+    with pytest.raises(a.RecusaSessao, match=f"^{codigo}$"):
+        n.executar(url, home=home)
+    if not ligada:
+        assert not list(home.glob("*.jsonl"))
+        return
+    (trilha,) = home.glob("sessao-0089-*-cdp.jsonl")
+    linhas = [json.loads(l) for l in trilha.read_text(encoding="utf-8").splitlines()]
+    assert [l["evento"] for l in linhas] == ["sessao.inicio", "sessao.recusa"]
+    assert linhas[1]["codigo"] == codigo
+    assert linhas[0]["monotonic_s"] <= linhas[1]["monotonic_s"]
+
+
+def test_home_sem_criacao_mantem_a_recusa(tmp_path, monkeypatch):
+    monkeypatch.setenv("FV_0098_DIAGNOSTICO_CDP", "1")
+    monkeypatch.setattr(a, "navegador_instalado", levantar("NAVEGADOR_NAO_INSTALADO"))
+    arquivo = tmp_path / "arquivo"
+    arquivo.write_text("", encoding="utf-8")
+    url = "https://portaldalegislacao.presidencia.gov.br/robots.txt"
+    with pytest.raises(a.RecusaSessao, match="^NAVEGADOR_NAO_INSTALADO$"):
+        n.executar(url, home=arquivo / "home")

@@ -13,10 +13,11 @@ import os
 import re
 import threading
 import time
-from contextlib import ExitStack
+from contextlib import ExitStack, suppress
 from dataclasses import dataclass, replace
 from pathlib import Path
 from urllib.parse import urlsplit, unquote
+from uuid import uuid4
 
 from freoa_verifica import transport as t
 from freoa_verifica.assistida import ambiente as a
@@ -1451,6 +1452,23 @@ class AdaptadorNavegador(AdaptadorCDP):
 
 
 def executar(url, *, home=None):
+    trilha = None
+    if os.environ.get("FV_0098_DIAGNOSTICO_CDP") == "1":
+        # Antes de qualquer conferência: toda recusa da sessão fica na trilha.
+        destino = Path(home or data_home()).resolve()
+        with suppress(OSError):
+            destino.mkdir(parents=True, exist_ok=True)
+        trilha = DiagnosticoCDP(destino / f"sessao-0089-{uuid4().hex}-cdp.jsonl")
+        trilha.marcar("sessao.inicio")
+    try:
+        return _sessao_navegador(url, home, trilha)
+    except a.RecusaSessao as exc:
+        if trilha:
+            trilha.marcar("sessao.recusa", codigo=str(exc))
+        raise
+
+
+def _sessao_navegador(url, home, trilha):
     validar_url(url, robots=True)
     nome, exe = a.navegador_instalado("brave")
     a.conferir_politicas(nome)
@@ -1463,11 +1481,6 @@ def executar(url, *, home=None):
     with a.lock_sessao(raiz), ExitStack() as limpeza:
         path = a.preparar_diretorio(home)
         encerramento = None
-        def marcar_recusa(_tipo, exc, _traco):
-            # Registrado primeiro, roda por último: vê o motivo que de fato sai.
-            if isinstance(exc, a.RecusaSessao) and encerramento and encerramento.diagnostico:
-                encerramento.diagnostico.marcar("sessao.recusa", codigo=str(exc))
-        limpeza.push(marcar_recusa)
         def limpar_perfil():
             if encerramento is None:
                 a.limpar_diretorio(path, raiz)
@@ -1490,9 +1503,9 @@ def executar(url, *, home=None):
         sessao = SessaoNavegador(perfil.porta, navegador=nome)
         proc, leitura, escrita = a.lancar_pipe(exe, path, "about:blank", automatizado=True, url_declarada=url)
         encerramento = EncerramentoAtivo(proc)
-        if os.environ.get("FV_0098_DIAGNOSTICO_CDP") == "1":
-            encerramento.diagnostico = DiagnosticoCDP(home / (path.name + "-cdp.jsonl"), sessao)
-            encerramento.diagnostico.marcar("sessao.inicio")
+        if trilha:
+            trilha.sessao = sessao
+            encerramento.diagnostico = trilha
         recursos = ExitStack()
         limpeza.callback(recursos.close)
         # Registra imediatamente: falha ao construir canal/adaptador também mata o Job.

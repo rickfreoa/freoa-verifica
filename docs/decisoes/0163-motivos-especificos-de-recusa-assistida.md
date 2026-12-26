@@ -35,6 +35,9 @@ verdadeira, na ordem da tabela.
 ## Trilha (só com `FV_0098_DIAGNOSTICO_CDP=1`)
 
 - `sessao.inicio` e `sessao.recusa` (`codigo`), com `monotonic_s`;
+- a trilha nasce antes da primeira conferência de `executar`: recusas anteriores ao perfil e ao navegador
+  também saem em `sessao.recusa`. O nome segue `sessao-0089-<id>-cdp.jsonl`, com identificador próprio,
+  não mais o do perfil;
 - `pedido.recusa`: os cinco booleanos e a contagem de observados não decididos, sem IDs, URLs ou caminhos.
 
 Falha ao gravar essas linhas não altera o desfecho.
