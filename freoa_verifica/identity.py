@@ -12,6 +12,7 @@ class IdentityMismatch(ValueError):
 _CABECALHOS_EPIGRAFE = frozenset({
     'Presidência da República Casa Civil Subchefia para Assuntos Jurídicos',
     'Presidência da República Secretaria-Geral Subchefia para Assuntos Jurídicos',
+    'Presidência da República Casa Civil Secretaria Especial para Assuntos Jurídicos',
     'COMISSÃO DE VALORES MOBILIÁRIOS',
 })
 _PREFIXOS_EPIGRAFE = ()  # Nenhum comprovado nas capturas reais disponíveis.

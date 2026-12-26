@@ -47,8 +47,10 @@ _INICIO_PREAMBULO = re.compile(r'O (?:VICE.)?PRESIDENTE DA REPÚBLICA', re.I)
 _CABECALHOS = (
     'Presidência da República', 'Casa Civil', 'Subchefia para Assuntos Jurídicos',
     'Secretaria-Geral',
+    'Secretaria Especial para Assuntos Jurídicos',
     'Presidência da República Casa Civil Subchefia para Assuntos Jurídicos',
     'Presidência da República Secretaria-Geral Subchefia para Assuntos Jurídicos',
+    'Presidência da República Casa Civil Secretaria Especial para Assuntos Jurídicos',
 )
 _NEUTRAS = {'Mensagem de veto', 'Texto compilado'}
 _PREAMBULOS = {
@@ -180,13 +182,13 @@ def _slots(blocos, preambulo):
             continue
         if etapa == 0 and texto in _CABECALHOS:
             # Um literal composto não autoriza repetir seus componentes depois.
-            partes = {p for p in _CABECALHOS[:4] if p in texto}
+            partes = {p for p in _CABECALHOS[:5] if p in texto}
             if vistos & partes:
                 return None
             vistos.update(partes)
             institucional.append(texto)
         elif etapa == 0 and _EPIGRAFE.fullmatch(texto):
-            if institucional and ' '.join(institucional) not in _CABECALHOS[4:]:
+            if institucional and ' '.join(institucional) not in _CABECALHOS[5:]:
                 return None
             etapa = 1
         elif etapa == 1:
