@@ -147,11 +147,13 @@ def inventariar(perfil: Path, navegador: Path):
                 if permissoes & PERMISSOES or "declarative_net_request" in manifesto:
                     raise RecusaSessao("EXTENSAO_INTERCEPTADORA")
         if pendente:
-            raise InventarioPendente("INVENTARIO_ASSISTIDO_INDISPONIVEL")
+            raise InventarioPendente("INVENTARIO_ASSISTIDO_INDISPONIVEL_PREFERENCIAS_AUSENTES")
     except RecusaSessao:
         raise
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        raise RecusaSessao("INVENTARIO_ASSISTIDO_INDISPONIVEL") from None
+    except OSError:
+        raise RecusaSessao("INVENTARIO_ASSISTIDO_INDISPONIVEL_LEITURA") from None
+    except (ValueError, KeyError, TypeError, AttributeError):
+        raise RecusaSessao("INVENTARIO_ASSISTIDO_INDISPONIVEL_FORMATO") from None
 
 
 def navegador_instalado(nome=None):
@@ -412,7 +414,7 @@ class Vigilancia:
                 if (
                     pendente or not self.inventario_lido
                 ) and self.relogio() >= self.limite_inventario:
-                    self.falhar("INVENTARIO_ASSISTIDO_INDISPONIVEL")
+                    self.falhar("INVENTARIO_ASSISTIDO_INDISPONIVEL_PRAZO")
                     self.conferir()
                 if pendente:
                     return None

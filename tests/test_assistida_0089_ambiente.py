@@ -57,9 +57,9 @@ def test_inventario_ausente_ate_prazo_recusa(tmp_path, aparece_no_limite):
         for nome in ("Secure Preferences", "Preferences"):
             (tmp_path / "Default" / nome).write_text("{}", encoding="utf-8")
     relogio[0] = a.PRAZO_INVENTARIO_INICIAL_S
-    with pytest.raises(a.RecusaSessao, match="^INVENTARIO_ASSISTIDO_INDISPONIVEL$"):
+    with pytest.raises(a.RecusaSessao, match="^INVENTARIO_ASSISTIDO_INDISPONIVEL_PRAZO$"):
         vigia.assentar()
-    assert vigia.erro == "INVENTARIO_ASSISTIDO_INDISPONIVEL"
+    assert vigia.erro == "INVENTARIO_ASSISTIDO_INDISPONIVEL_PRAZO"
     assert invalidacoes == [True] and vigia.linha_base is None
 
 
@@ -74,9 +74,9 @@ def test_inventario_invalido_recusa_imediata_mesmo_outro_ausente(
     (tmp_path / "Default" / "Extensions").mkdir(parents=True)
     (tmp_path / "Default" / arquivo).write_text(conteudo, encoding="utf-8")
     vigia = a.Vigilancia(tmp_path, tmp_path / "brave.exe", relogio=lambda: 0)
-    with pytest.raises(a.RecusaSessao, match="^INVENTARIO_ASSISTIDO_INDISPONIVEL$"):
+    with pytest.raises(a.RecusaSessao, match="^INVENTARIO_ASSISTIDO_INDISPONIVEL_FORMATO$"):
         vigia.assentar()
-    assert vigia.erro == "INVENTARIO_ASSISTIDO_INDISPONIVEL"
+    assert vigia.erro == "INVENTARIO_ASSISTIDO_INDISPONIVEL_FORMATO"
     assert not vigia.inventario_lido and vigia.linha_base is None
 
 
@@ -131,7 +131,7 @@ def test_leitura_que_termina_depois_do_prazo_recusa(tmp_path):
         relogio=lambda: relogio[0],
         inventario=inventario,
     )
-    with pytest.raises(a.RecusaSessao, match="^INVENTARIO_ASSISTIDO_INDISPONIVEL$"):
+    with pytest.raises(a.RecusaSessao, match="^INVENTARIO_ASSISTIDO_INDISPONIVEL_PRAZO$"):
         vigia.assentar()
     assert vigia.erro is not None and vigia.linha_base is None
 
@@ -143,7 +143,7 @@ def test_preferencias_ausentes_na_barreira_nao_aguardam(tmp_path, monkeypatch):
     monkeypatch.setattr(
         vigia.cond, "wait", lambda _: vigia.notificar(next(iter(vigia.sentinelas)), 1)
     )
-    with pytest.raises(a.RecusaSessao, match="^INVENTARIO_ASSISTIDO_INDISPONIVEL$"):
+    with pytest.raises(a.RecusaSessao, match="^INVENTARIO_ASSISTIDO_INDISPONIVEL_PREFERENCIAS_AUSENTES$"):
         vigia.barreira()
 
 
@@ -172,7 +172,7 @@ def test_manifesto_indisponivel_ou_invalido_nao_aguarda(tmp_path, manifesto, loc
             encoding="utf-8",
         )
     vigia = a.Vigilancia(tmp_path, tmp_path / "brave.exe", relogio=lambda: 0)
-    with pytest.raises(a.RecusaSessao, match="^INVENTARIO_ASSISTIDO_INDISPONIVEL$"):
+    with pytest.raises(a.RecusaSessao, match="^" + "INVENTARIO_ASSISTIDO_INDISPONIVEL_" + ("LEITURA" if manifesto is None and location == 1 else "FORMATO") + "$"):
         vigia.assentar()
     assert vigia.erro is not None and vigia.linha_base is None
 
@@ -230,7 +230,7 @@ def test_manifesto_componente_nas_preferencias(
         vigia.assentar()
         assert vigia.inventario_lido and vigia.erro is None
     else:
-        with pytest.raises(a.RecusaSessao, match="^INVENTARIO_ASSISTIDO_INDISPONIVEL$"):
+        with pytest.raises(a.RecusaSessao, match="^" + "INVENTARIO_ASSISTIDO_INDISPONIVEL_" + ("FORMATO" if location == 5 and dentro and not relativo else "LEITURA") + "$"):
             vigia.assentar()
         assert vigia.linha_base is None and vigia.erro is not None
 
