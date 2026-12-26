@@ -50,7 +50,17 @@ def test_subcondicao_isolada_e_trilha_sem_ids(capturado, tmp_path, campo, sufixo
     capturado.diagnostico = n.DiagnosticoCDP(trilha)
     quebrar(capturado)
     assert recusa(capturado.resultado) == PED + sufixo
-    linha = json.loads(trilha.read_text(encoding="utf-8"))
+    linha, *detalhes = map(json.loads, trilha.read_text(encoding="utf-8").splitlines())
+    if campo == "observado_nao_decidido":
+        detalhe, = detalhes
+        assert detalhe.pop("monotonic_s") >= 0
+        assert detalhe == {
+            "evento": "pedido.nao_decidido", "esquema": "desconhecido", "tipo": "desconhecido",
+            "will_be_sent": False, "extra_info": False, "loading_failed": False,
+            "canceled": False, "blocked_reason": None, "etapa": "desconhecido",
+        }
+    else:
+        assert detalhes == []
     assert linha.pop("monotonic_s") >= 0
     assert linha == {
         "evento": "pedido.recusa",

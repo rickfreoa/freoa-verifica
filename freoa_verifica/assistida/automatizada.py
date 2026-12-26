@@ -623,6 +623,7 @@ class AdaptadorNavegador(AdaptadorCDP):
         self.argumentos_lancamento = []
         self._contencao = None
         self.pedidos_observados = set()
+        self.estados_pedidos = {}
         # Histórico cumulativo por sessão e pedido, inclusive alvos destruídos
         # e a navegação anterior (robots). Veto nunca equivale a autorização.
         self.pedidos_decididos = {}
@@ -1174,6 +1175,57 @@ class AdaptadorNavegador(AdaptadorCDP):
             if (sid, rid) not in self.pedidos_observados:
                 self._reter(512)
                 self.pedidos_observados.add((sid, rid))
+        if metodo in {"Network.requestWillBeSent", "Network.requestWillBeSentExtraInfo",
+                      "Network.loadingFailed", "Fetch.requestPaused"}:
+            rid = p.get("networkId") if metodo == "Fetch.requestPaused" else p.get("requestId")
+            if rid is not None:
+                if not self.id_valido(sid) or not self.id_valido(rid):
+                    raise ValueError
+                chave = (sid, rid)
+                if chave not in self.estados_pedidos:
+                    self._reter(2048)
+                    self.estados_pedidos[chave] = {
+                        "quantidade": 0, "esquema": "desconhecido", "tipo": "desconhecido",
+                        "subrecurso": False,
+                        "extra_info": False, "loading_failed": False, "canceled": False,
+                        "blocked_reason": None, "pausado": False, "redirect": False,
+                        "falha_mista_posterior": False, "falha_incompativel": False,
+                        "etapa": ("robots" if self.url_navegacao
+                                  and urlsplit(self.url_navegacao).path == "/robots.txt" else "documento"),
+                    }
+                estado = self.estados_pedidos[chave]
+                if metodo == "Network.requestWillBeSent":
+                    estado["quantidade"] = min(2, estado["quantidade"] + 1)
+                    esquema = urlsplit(p.get("request", {}).get("url", "")).scheme
+                    estado["esquema"] = (esquema if esquema in {
+                        "https", "http", "data", "blob", "file", "about",
+                    } else "outro" if esquema else "desconhecido")
+                    tipo = p.get("type")
+                    estado["subrecurso"] = isinstance(tipo, str) and bool(tipo) and tipo != "Document"
+                    estado["tipo"] = (tipo if tipo in (
+                        "Document", "Stylesheet", "Image", "Media", "Font", "Script", "TextTrack",
+                        "XHR", "Fetch", "Prefetch", "EventSource", "WebSocket", "Manifest",
+                        "SignedExchange", "Ping", "CSPViolationReport", "Preflight", "Other",
+                    ) else "desconhecido" if tipo is None else "outro")
+                    estado["redirect"] |= "redirectResponse" in p
+                elif metodo == "Network.requestWillBeSentExtraInfo":
+                    estado["extra_info"] = True
+                elif metodo == "Fetch.requestPaused":
+                    estado["pausado"] = True
+                else:
+                    estado["loading_failed"] = True
+                    estado["canceled"] |= p.get("canceled") is True
+                    motivo = p.get("blockedReason")
+                    estado["blocked_reason"] = (motivo if motivo in (
+                        "other", "csp", "mixed-content", "origin", "inspector", "subresource-filter",
+                        "content-type", "coep-frame-resource-needs-coep-header",
+                        "coop-sandboxed-iframe-cannot-navigate-to-coop-page", "corp-not-same-origin",
+                        "corp-not-same-origin-after-defaulted-to-same-origin-by-coep",
+                        "corp-not-same-site", "sri-message-signature-mismatch",
+                    ) else None if motivo is None else "outro")
+                    posterior = estado["quantidade"] == 1 and motivo == "mixed-content"
+                    estado["falha_mista_posterior"] |= posterior
+                    estado["falha_incompativel"] |= not posterior
         if "error" in obj and "id" in obj:
             pendente = self.pendentes.get(obj["id"])
             if (pendente and pendente[0] in {"Fetch.enable", "Network.enable"}
@@ -1336,13 +1388,20 @@ class AdaptadorNavegador(AdaptadorCDP):
                 or self.sessoes_componentes.keys()
                 - self.componentes_encerrados - self.componentes_retomados):
             raise a.RecusaSessao("ALVO_NAVEGADOR_SEM_CONTENCAO")
+        vetados = {
+            chave for chave, estado in self.estados_pedidos.items()
+            if chave[0] == self.sid_navegacao and estado["quantidade"] == 1
+            and estado["esquema"] == "http" and estado["subrecurso"]
+            and not estado["redirect"] and estado["falha_mista_posterior"]
+            and not estado["falha_incompativel"] and not estado["extra_info"] and not estado["pausado"]
+        }
+        nao_decididos = self.pedidos_observados - self.pedidos_decididos.keys() - vetados
         if (
             not self.pedido_principal_emitido or not self.pedido_confirmado
             or self.network_id_principal != self.rid_documento or self.resposta_sem_decisao
-            or self.pedidos_observados - self.pedidos_decididos.keys()
+            or nao_decididos
         ):
             # Só nomeia a recusa (0163): a primeira subcondição verdadeira, nesta ordem.
-            nao_decididos = self.pedidos_observados - self.pedidos_decididos.keys()
             subcondicoes = (
                 ("principal_nao_emitido", "PEDIDO_NAVEGADOR_SEM_DECISAO_PRINCIPAL_NAO_EMITIDO",
                  not self.pedido_principal_emitido),
@@ -1359,6 +1418,15 @@ class AdaptadorNavegador(AdaptadorCDP):
                 self.diagnostico.marcar(
                     "pedido.recusa", observados_nao_decididos=len(nao_decididos),
                     **{campo: valor for campo, _, valor in subcondicoes})
+                for chave in sorted(nao_decididos)[:32]:
+                    estado = self.estados_pedidos.get(chave, {})
+                    self.diagnostico.marcar(
+                        "pedido.nao_decidido", esquema=estado.get("esquema", "desconhecido"),
+                        tipo=estado.get("tipo", "desconhecido"), will_be_sent=bool(estado.get("quantidade")),
+                        extra_info=estado.get("extra_info", False),
+                        loading_failed=estado.get("loading_failed", False),
+                        canceled=estado.get("canceled", False), blocked_reason=estado.get("blocked_reason"),
+                        etapa=estado.get("etapa", "desconhecido"))
             raise a.RecusaSessao(next(codigo for _, codigo, valor in subcondicoes if valor))
         if len(cursos) != 1 or cursos[0].admitida is None or cursos[0].chave not in self.cabecalhos_conferidos:
             raise a.RecusaSessao("PROVA_NAVEGADOR_INCOMPLETA")
@@ -1400,6 +1468,8 @@ class AdaptadorNavegador(AdaptadorCDP):
         }
         if c.resposta.status == 404 and urlsplit(self.url_navegacao).path == "/robots.txt":
             recibo["corpo_descartado"] = True
+        if vetados and self.diagnostico:
+            self.diagnostico.marcar("pedido.vetado_pelo_navegador", contagem=len(vetados))
         return replace(c.resposta, navegador_automatizado=recibo, padrao_da_fonte="planalto")
 
     def aguardar(self, condicao, prazo):
