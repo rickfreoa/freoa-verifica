@@ -100,5 +100,11 @@
     "sha256": "eccee62ee037fbe4cfa782c577509fbd8fc40fb8028ec0fd54b943198fcf52f5",
     "versao_pacote_min": "1.4.0rc3",
     "derived_version": 14
+  },
+  {
+    "arquivo": "freoa-verifica-snapshot-20261227-1.4.0rc4.tar.gz",
+    "sha256": "32c78d72c4e4920c722e0041af4b1b8d0b537581e18a1a417464bdf8ddd8dcde",
+    "versao_pacote_min": "1.4.0rc4",
+    "derived_version": 14
   }
 ]
