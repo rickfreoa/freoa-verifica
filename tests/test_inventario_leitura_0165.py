@@ -171,3 +171,62 @@ def test_leitura_boa_na_primeira_chamada(tmp_path):
     assert vigia.assentar() is None and vigia.inventario_lido
     relogio[0] = 10
     assert vigia.assentar() == 10
+
+
+@pytest.mark.parametrize("alvo", ["Secure Preferences", "Preferences", "manifest.json"])
+@pytest.mark.parametrize("instante", [PRAZO, 600])
+def test_falha_apos_leitura_boa_nao_se_recupera_depois_do_prazo(
+    tmp_path, monkeypatch, alvo, instante
+):
+    gravar(tmp_path, {"id": {"location": 1, "path": "e"}})
+    extensao = tmp_path / "Default" / "Extensions" / "e"
+    extensao.mkdir()
+    (extensao / "manifest.json").write_text("{}", encoding="utf-8")
+    original, ligado = Path.read_text, [False]
+
+    def ler(self, *args, **kw):
+        if ligado[0] and self.name == alvo:
+            raise PermissionError("sintético")
+        return original(self, *args, **kw)
+
+    monkeypatch.setattr(Path, "read_text", ler)
+    vigia, relogio = vigilancia(tmp_path)
+    assert vigia.assentar() is None and vigia.inventario_lido
+    for t in (9, 18, 27, 36, 45, 54):
+        relogio[0] = t
+        vigia.notificar("Default/Extensions/nova", 1)
+        assert vigia.assentar() is None
+    ligado[0] = True
+    relogio[0] = 59
+    assert vigia.assentar() is None and vigia.erro is None
+    ligado[0] = False
+    relogio[0] = instante
+    recusa(vigia.assentar, INV + "LEITURA")
+    assert vigia.erro == INV + "LEITURA" and vigia.linha_base is None
+
+
+def test_preferencias_ausentes_apos_leitura_boa_nao_se_recuperam_depois_do_prazo(tmp_path):
+    gravar(tmp_path)
+    vigia, relogio = vigilancia(tmp_path)
+    assert vigia.assentar() is None and vigia.inventario_lido
+    for nome in ("Secure Preferences", "Preferences"):
+        (tmp_path / "Default" / nome).unlink()
+    relogio[0] = 9
+    assert vigia.assentar() is None and vigia.erro is None
+    gravar(tmp_path)
+    relogio[0] = PRAZO
+    recusa(vigia.assentar, INV + "PRAZO")
+    assert vigia.linha_base is None
+
+
+def test_pendencia_resolvida_no_prazo_nao_recusa_linha_de_base_tardia(tmp_path, monkeypatch):
+    gravar(tmp_path)
+    ligado = negar(monkeypatch)
+    vigia, relogio = vigilancia(tmp_path)
+    pendente(vigia)
+    ligado[0] = False
+    relogio[0] = PRAZO - 1
+    vigia.notificar("Default/Extensions/nova", 1)
+    assert vigia.assentar() is None
+    relogio[0] = PRAZO + 20
+    assert vigia.assentar() == PRAZO + 20 and vigia.erro is None

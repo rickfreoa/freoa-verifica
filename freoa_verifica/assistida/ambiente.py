@@ -414,8 +414,9 @@ class Vigilancia:
                 except RecusaSessao as exc:
                     self.falhar(str(exc))
                     raise
+                # 0165: pendência só se resolve com leitura boa dentro do prazo.
                 if (
-                    pendente or not self.inventario_lido
+                    self.pendencia or not self.inventario_lido
                 ) and self.relogio() >= self.limite_inventario:
                     self.falhar(
                         self.pendencia
@@ -425,6 +426,7 @@ class Vigilancia:
                     self.conferir()
                 if pendente:
                     return None
+                self.pendencia = None
                 self.inventario_lido = True
                 if self.relogio() - self.ultima < 10:
                     return None

@@ -15,6 +15,10 @@ primeira ocorrência. A causa real não foi provada: a classe da exceção não 
    na chamada seguinte.
 2. O prazo é o mesmo (`PRAZO_INVENTARIO_INICIAL_S`). Vencido, o motivo é
    `..._LEITURA` se a última pendência foi falha de leitura, e `..._PRAZO` nos demais casos.
+   O prazo vale também para a pendência surgida depois de uma leitura completa e antes da linha de
+   base: ela só se resolve com leitura boa antes do prazo. Isso alcança a ausência de preferências,
+   que antes, nesse caso, aceitava a recuperação tardia. Pendência resolvida no prazo não limita o
+   instante da linha de base.
 3. Leitura que falha não liga `inventario_lido` nem forma linha de base. A linha de base só nasce de
    uma leitura completa e bem-sucedida. Os 10 s de assentamento seguem contados como antes.
 4. `EXTENSAO_DESEMPACOTADA`, `EXTENSAO_INTERCEPTADORA` e `..._FORMATO` continuam imediatas.
