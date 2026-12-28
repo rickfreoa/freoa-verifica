@@ -151,7 +151,8 @@ def inventariar(perfil: Path, navegador: Path):
     except RecusaSessao:
         raise
     except OSError:
-        raise RecusaSessao("INVENTARIO_ASSISTIDO_INDISPONIVEL_LEITURA") from None
+        # 0165: pode ser transitória; antes da linha de base a Vigilancia reespera.
+        raise InventarioPendente("INVENTARIO_ASSISTIDO_INDISPONIVEL_LEITURA") from None
     except (ValueError, KeyError, TypeError, AttributeError):
         raise RecusaSessao("INVENTARIO_ASSISTIDO_INDISPONIVEL_FORMATO") from None
 
@@ -368,6 +369,7 @@ class Vigilancia:
         self.ultima = relogio()
         self.limite_inventario = self.ultima + PRAZO_INVENTARIO_INICIAL_S
         self.inventario_lido = False
+        self.pendencia = None
         self.linha_base = None
         self.caminhos = None
         self.erro = None
@@ -406,18 +408,25 @@ class Vigilancia:
                 pendente = False
                 try:
                     self.inventario(self.perfil, self.navegador)
-                except InventarioPendente:
+                except InventarioPendente as exc:
                     pendente = True
+                    self.pendencia = str(exc)
                 except RecusaSessao as exc:
                     self.falhar(str(exc))
                     raise
+                # 0165: pendência só se resolve com leitura boa dentro do prazo.
                 if (
-                    pendente or not self.inventario_lido
+                    self.pendencia or not self.inventario_lido
                 ) and self.relogio() >= self.limite_inventario:
-                    self.falhar("INVENTARIO_ASSISTIDO_INDISPONIVEL_PRAZO")
+                    self.falhar(
+                        self.pendencia
+                        if self.pendencia == "INVENTARIO_ASSISTIDO_INDISPONIVEL_LEITURA"
+                        else "INVENTARIO_ASSISTIDO_INDISPONIVEL_PRAZO"
+                    )
                     self.conferir()
                 if pendente:
                     return None
+                self.pendencia = None
                 self.inventario_lido = True
                 if self.relogio() - self.ultima < 10:
                     return None
