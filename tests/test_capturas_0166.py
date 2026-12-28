@@ -12,6 +12,8 @@ from pathlib import Path
 import pytest
 from lxml import html
 
+from freoa_verifica import identity
+from freoa_verifica.parsers.planalto import parse_planalto
 from tests.test_importacao_navegador_0098 import importar
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -53,8 +55,27 @@ def test_manifesto(chave):
 
 
 @pytest.mark.parametrize("chave", CASOS)
-def test_cabecalho_partido(chave):
-    _, corpo = par(chave)
+def test_cabecalho_partido(chave, monkeypatch):
+    conferir_cabecalho(par(chave)[1], chave, monkeypatch)
+
+
+def conferir_cabecalho(corpo, chave, monkeypatch):
+    # A sequência que o parser de fato entrega à epígrafe: inclui texto fora de <p> e de <h*>.
+    consumidas = []
+    original = identity.epigrafe_propria
+
+    def espiao(linhas, **opcoes):
+        consumidas.append(list(linhas))
+        return original(consumidas[-1], **opcoes)
+
+    with monkeypatch.context() as contexto:
+        contexto.setattr(identity, "epigrafe_propria", espiao)
+        parse_planalto(corpo)
+    [linhas] = consumidas
+    linhas = [norma(linha) for linha in linhas]
+    while linhas and not linhas[0]:
+        linhas.pop(0)
+    assert linhas[:4] == [*PECAS, CASOS[chave]]
     body = html.fromstring(corpo).find("body")
     # Os pedaços vêm em <h1>/<h2>/<h3>, não em <p>: blocos na ordem do documento.
     blocos = [norma(e.text_content()) for e in body.iter("h1", "h2", "h3", "h4", "p")][:12]
@@ -63,6 +84,38 @@ def test_cabecalho_partido(chave):
     assert blocos[:4] == [*PECAS, CASOS[chave]]
     # Nenhum texto solto, fora desses blocos, antes ou entre eles.
     assert norma(body.text_content()).startswith(" ".join(blocos[:3]) + " lei n ")
+
+
+def trocar(padrao, por):
+    def mutar(corpo):
+        novo, quantos = re.subn(padrao.encode("cp1252"), por.encode("cp1252"), corpo, count=1)
+        assert quantos == 1
+        return novo
+
+    return mutar
+
+
+MUTACOES = {
+    "elemento_estranho_antes_do_ato": trocar("</header>", "</header><div>LEI N texto estranho</div>"),
+    "pedaco_partido_por_marcacao": trocar("Casa Civil", "Casa <span>Civil</span>"),
+    "pedaco_extra": trocar("</h2>", "</h2><div>Secretaria</div>"),
+    "paragrafo_vazio": trocar("</h2>", "</h2><p> </p>"),
+    "ordem_trocada": trocar(r"Casa Civil(\s*</h2>\s*<h3>\s*)(Subchefia para Assuntos Jurídicos)", r"\2\1Casa Civil"),
+    "literal_num_paragrafo_so": trocar(
+        r"(?s)<header>.*?</header>",
+        "<p>Presidência da República Casa Civil Subchefia para Assuntos Jurídicos</p>",
+    ),
+    "texto_na_linha_do_ato": trocar(r"(DE 20\d\d\.)", r"\1 texto estranho"),
+    "outro_numero_de_lei": trocar(r"(LEI Nº 12\.)\d", r"\g<1>0"),
+}
+
+
+@pytest.mark.parametrize("mutacao", MUTACOES)
+@pytest.mark.parametrize("chave", CASOS)
+def test_cabecalho_divergente_reprovado(chave, mutacao, monkeypatch):
+    corpo = MUTACOES[mutacao](par(chave)[1])
+    with pytest.raises(AssertionError):
+        conferir_cabecalho(corpo, chave, monkeypatch)
 
 
 @pytest.mark.parametrize("chave", CASOS)

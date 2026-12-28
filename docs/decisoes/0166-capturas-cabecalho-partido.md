@@ -47,7 +47,8 @@ Importação só por `scripts/capturar_fixture.py --importar-offline`, com as ch
 Nas três páginas o cabeçalho não está em `<p>`: são `<h1>`, `<h2>` e `<h3>`
 dentro de `<header>`, seguidos do `<p>` da linha do ato. O parser do Planalto
 entrega à regra de epígrafe quatro linhas consecutivas, sem vazio entre elas
-(observado na 12.431; a forma do HTML é a mesma nas outras duas):
+(conferido nas três; `tests/test_capturas_0166.py` intercepta essa sequência
+no próprio parser):
 
 | Bloco | 12.431 | 12.846 | 12.973 |
 | --- | --- | --- | --- |
