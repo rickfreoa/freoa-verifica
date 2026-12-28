@@ -59,6 +59,27 @@ def test_cabecalho_partido(chave, monkeypatch):
     conferir_cabecalho(par(chave)[1], chave, monkeypatch)
 
 
+@pytest.mark.parametrize("chave", CASOS)
+def test_captura_sem_identidade_fora_da_estabilidade_normativa(chave):
+    from tests.test_r3_regressions import NORMAS
+
+    assert identity.declared_identity(parse_planalto(par(chave)[1])) == (None, None)
+    assert chave not in NORMAS
+
+
+def test_normas_comuns_preservadas_na_estabilidade():
+    from tests.test_r3_regressions import NORMAS
+
+    candidatas = {
+        chave for chave, entrada in MANIFESTO.items()
+        if entrada.get("categoria") != "metadados_captura"
+        and (chave.startswith("planalto_") or chave.endswith("consolid_docx")
+             or chave == "bcb_res_cmn_4966")
+    }
+    assert set(NORMAS) == candidatas - CASOS.keys()
+    assert set(ANTERIORES) <= set(NORMAS)
+
+
 def conferir_cabecalho(corpo, chave, monkeypatch):
     # A sequência que o parser de fato entrega à epígrafe: inclui texto fora de <p> e de <h*>.
     consumidas = []

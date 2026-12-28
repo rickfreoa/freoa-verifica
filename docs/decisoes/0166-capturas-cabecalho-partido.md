@@ -63,3 +63,17 @@ alterado. A conferência foi refeita sobre os blocos na ordem do documento, que 
 o que o produto lê: três pedaços, um por bloco, na ordem, depois a linha do ato,
 sem bloco vazio nem texto estranho entre eles. Os arquivos
 `*.paragrafos.json` externos contêm apenas os `<p>`.
+
+## Cobertura de regressão (D5, rodada 3)
+
+As capturas desta decisão continuam na categoria `captura_real`. Os casos
+registrados em `tests/test_capturas_0166.py` são excluídos da seleção `NORMAS`
+da suíte de estabilidade normativa: a identidade declarada é nula por desenho
+com o parser atual. A suíte da 0166 verifica essa identidade nula e a exclusão
+para cada captura, além de conferir que todas as demais candidatas continuam
+selecionadas, inclusive as capturas anteriores da 0148 e da 0161.
+
+A seleção não depende do resultado do parser. Uma perda inesperada de identidade
+numa norma comum continua falhando na asserção original de estabilidade. Não há
+mudança de regra do produto, de categoria, de bytes ou de proveniência das fixtures.
+A futura 0167 deverá atualizar conjuntamente essa classificação e sua cobertura.
