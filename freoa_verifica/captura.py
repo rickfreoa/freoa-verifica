@@ -932,6 +932,9 @@ def _importar_navegador_0148(recibo: Path, corpo: Path, chave: str, fixtures: Pa
         KNOWN_URLS["CF:1988"][0],
         "https://www.planalto.gov.br/ccivil_03/_ato2023-2026/2023/lei/l14711.htm",
         "https://www.planalto.gov.br/ccivil_03/_ato2023-2026/2024/lei/l14801.htm",
+        "https://www.planalto.gov.br/ccivil_03/_ato2011-2014/2011/lei/l12431.htm",
+        "https://www.planalto.gov.br/ccivil_03/_ato2011-2014/2013/lei/l12846.htm",
+        "https://www.planalto.gov.br/ccivil_03/_ato2011-2014/2014/lei/l12973.htm",
     ):
         raise ValueError("url_fora_da_lista_0148")
     nome = meta["arquivo"]
