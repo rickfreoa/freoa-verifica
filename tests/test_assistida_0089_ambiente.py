@@ -171,7 +171,11 @@ def test_manifesto_indisponivel_ou_invalido_nao_aguarda(tmp_path, manifesto, loc
             ),
             encoding="utf-8",
         )
-    vigia = a.Vigilancia(tmp_path, tmp_path / "brave.exe", relogio=lambda: 0)
+    relogio = [0]
+    vigia = a.Vigilancia(tmp_path, tmp_path / "brave.exe", relogio=lambda: relogio[0])
+    if manifesto is None and location == 1:  # 0165: leitura é reesperada até o prazo
+        assert vigia.assentar() is None and not vigia.inventario_lido
+        relogio[0] = a.PRAZO_INVENTARIO_INICIAL_S
     with pytest.raises(a.RecusaSessao, match="^" + "INVENTARIO_ASSISTIDO_INDISPONIVEL_" + ("LEITURA" if manifesto is None and location == 1 else "FORMATO") + "$"):
         vigia.assentar()
     assert vigia.erro is not None and vigia.linha_base is None
@@ -225,11 +229,15 @@ def test_manifesto_componente_nas_preferencias(
         json.dumps({"extensions": {"settings": {"pdf": item}}}), encoding="utf-8"
     )
     (default / "Preferences").write_text("{}", encoding="utf-8")
-    vigia = a.Vigilancia(perfil, instalacao / "brave.exe", relogio=lambda: 11)
+    relogio = [11]
+    vigia = a.Vigilancia(perfil, instalacao / "brave.exe", relogio=lambda: relogio[0])
     if location == 5 and dentro and not relativo and isinstance(manifesto, dict):
         vigia.assentar()
         assert vigia.inventario_lido and vigia.erro is None
     else:
+        if not (location == 5 and dentro and not relativo):  # 0165
+            assert vigia.assentar() is None and not vigia.inventario_lido
+            relogio[0] = 11 + a.PRAZO_INVENTARIO_INICIAL_S
         with pytest.raises(a.RecusaSessao, match="^" + "INVENTARIO_ASSISTIDO_INDISPONIVEL_" + ("FORMATO" if location == 5 and dentro and not relativo else "LEITURA") + "$"):
             vigia.assentar()
         assert vigia.linha_base is None and vigia.erro is not None
