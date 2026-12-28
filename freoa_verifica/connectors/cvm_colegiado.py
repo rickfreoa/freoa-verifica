@@ -141,15 +141,15 @@ class CvmColegiadoConnector(Connector):
             return self.resolve(url)
         if isinstance(key, str) and key.startswith("reuniao="):
             # reuniao=AAAAMMDD-Rn#item
-            m = re.match(r"reuniao=(\d{8})-R(\d+)(?:#(\d+))?$", key)
-            if m:
+            m = re.match(r"reuniao=(\d{8})-R(\d+)(?:#(.+))?$", key)
+            if m and (not m.group(3) or m.group(3).isdigit()):
                 stamp, rn, item = m.group(1), m.group(2), m.group(3)
                 ano = stamp[:4]
                 url = f"https://conteudo.cvm.gov.br/decisoes/{ano}/{stamp}_R{rn}.html"
                 cand = self.resolve(url)
                 if cand and item:
                     meta = dict(cand.metadata)
-                    meta["item"] = int(item)
+                    meta["item"] = item  # quem valida o número é o parser
                     meta["official_id"] = key
                     return Candidate(
                         source_id=cand.source_id,
@@ -317,11 +317,12 @@ def _parse_reuniao_html(body: bytes | str, *, url: str) -> ParsedDecision:
     reuniao = _reuniao_id_from_url(url)
     if not reuniao:
         raise Unavailable("resposta_invalida")
-    if re.search(r"/\d{8}_D[^/]+\.html", url):
+    caminho = urldefrag(url)[0]  # o fragmento nunca decide a espécie nem a data
+    if re.search(r"/\d{8}_D[^/]+\.html", caminho):
         article = tree.xpath("//article")
         content = article[0].text_content() if article else text
         proc = re.search(r"(?:\d{5}\.\d{6}/\d{4}-\d{2}|RJ\s*\d{4}/\d+)", title + " " + content, re.I)
-        stamp = re.search(r"/(\d{4})(\d{2})(\d{2})_D",url)
+        stamp = re.search(r"/(\d{4})(\d{2})(\d{2})_D", caminho)
         return ParsedDecision(profile="cvm_colegiado",kind="decisao_colegiado_cvm",court="CVM",official_id=url,
             class_name="PAS", text=content,ementa=title,judgment_date="-".join(stamp.groups()) if stamp else None,
             metadata={"processo": proc[0] if proc else None})
@@ -331,6 +332,7 @@ def _parse_reuniao_html(body: bytes | str, *, url: str) -> ParsedDecision:
         '|//article//p[contains(.,"PROC.") or contains(.,"Proc.")]'
     )
     decisoes: list[dict[str, Any]] = []
+    nos: list[int | None] = []  # posição do parágrafo de cada entrada de `decisoes`
     for idx, node in enumerate(item_nodes, start=1):
         blob = (node.text_content() or "").strip()
         if len(blob) < 10:
@@ -341,6 +343,7 @@ def _parse_reuniao_html(body: bytes | str, *, url: str) -> ParsedDecision:
             proc = m.group(1).strip()
         oid = f"{reuniao}#{idx}"
         decisoes.append({"official_id": oid, "processo": proc, "assunto": blob[:500]})
+        nos.append(idx - 1)
     if not decisoes:
         # Ata sem itens tipados: um item sintético #1.
         proc = None
@@ -348,15 +351,21 @@ def _parse_reuniao_html(body: bytes | str, *, url: str) -> ParsedDecision:
         if m:
             proc = m.group(1).strip()
         decisoes = [{"official_id": f"{reuniao}#1", "processo": proc, "assunto": title}]
+        nos = [0 if item_nodes else None]  # só cabeçalhos curtos: o recorte para no cabeçalho seguinte
     fragment = urldefrag(url)[1]
-    if fragment and (not fragment.isdigit() or not 1 <= int(fragment) <= len(decisoes)):
-        raise Unavailable("item_nao_encontrado")
-    selected = int(fragment) - 1 if fragment else 0
+    selected = 0
+    if fragment:
+        # o número é o do official_id (posição do parágrafo), que tem lacunas quando há parágrafo curto
+        numero = f"{reuniao}#{int(fragment)}" if fragment.isdecimal() and len(fragment) <= 9 else None
+        selected = next((i for i, d in enumerate(decisoes) if d["official_id"] == numero), None)
+        if selected is None:
+            raise Unavailable("item_nao_encontrado")
     first = decisoes[selected]
     paragraphs = tree.xpath("//article//p")
-    if item_nodes:
-        start = paragraphs.index(item_nodes[selected])
-        end = paragraphs.index(item_nodes[selected + 1]) if selected + 1 < len(item_nodes) else len(paragraphs)
+    no = nos[selected]
+    if no is not None:
+        start = paragraphs.index(item_nodes[no])
+        end = paragraphs.index(item_nodes[no + 1]) if no + 1 < len(item_nodes) else len(paragraphs)
         paragraphs = paragraphs[start:end]
     data_m = re.search(r"(\d{8})_R\d+", url)
     meeting_date = None
