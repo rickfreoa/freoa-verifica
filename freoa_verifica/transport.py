@@ -1280,7 +1280,7 @@ class _RespostaEstrita(http.client.HTTPResponse):
 
 
 _CAMPO = re.compile(
-    _TCHAR + rb"+:[ \t]*(?:[\x21-\x7e\x80-\xff](?:[ \t\x21-\x7e\x80-\xff]*[\x21-\x7e\x80-\xff])?)?[ \t]*"
+    _TCHAR + rb"+:[ \t]*(?:[\x21-\x7e\x80-\xff](?:[ \t\x21-\x7e\x80-\xff]*[\x21-\x7e\x80-\xff])?[ \t]*)?"
 )
 _LINHA_STATUS = re.compile(rb"HTTP/1\.[01] [0-9]{3} [\t \x21-\x7e\x80-\xff]*")
 

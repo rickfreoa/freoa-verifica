@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import difflib
+import re
 import unicodedata
+from array import array
 from dataclasses import dataclass, field
 
 ALGO_VERSION = "textcmp-1"
@@ -36,6 +38,10 @@ class CmpResult:
     ancora_motivo: str | None = None  # preenchido quando a âncora foi recusada
 
 
+# A corrida de espaços é tentada uma vez, a partir do começo.
+_ESPACO_ANTES_DE_PONTO = re.compile(r"(?<!\s)\s+([,.;:!?%])")
+
+
 def _collapse_spaces(s: str) -> tuple[str, list[str]]:
     """NFC + colapso de espaços (NBSP, tabs, quebras) → espaço simples."""
     transforms: list[str] = []
@@ -48,8 +54,6 @@ def _collapse_spaces(s: str) -> tuple[str, list[str]]:
         transforms.append("nbsp")
         out = replaced
     # tabs / quebras → espaço
-    import re
-
     collapsed = re.sub(r"[\t\r\n\f\v]+", " ", out)
     if collapsed != out:
         transforms.append("whitespace_break")
@@ -101,9 +105,7 @@ def normalize(s: str, mode: str = "literal") -> tuple[str, list[str]]:
     out = "".join(buf)
 
     # espaço antes de pontuação
-    import re
-
-    cleaned = re.sub(r"\s+([,.;:!?%])", r"\1", out)
+    cleaned = _ESPACO_ANTES_DE_PONTO.sub(r"\1", out)
     if cleaned != out:
         transforms.append("space_before_punct")
         out = cleaned
@@ -181,18 +183,39 @@ def _lexical_boundaries(haystack: str, start: int, length: int) -> bool:
 def _find_with_boundaries(haystack: str, needle: str) -> int:
     """Primeira ocorrência de needle com fronteiras lexicais; -1 se nenhuma."""
     start = 0
-    while True:
+    for _ in range(8):  # caso comum: poucas ocorrências, `find` resolve
         idx = haystack.find(needle, start)
-        if idx < 0:
+        if idx < 0 or not needle:
             return -1
         if _lexical_boundaries(haystack, idx, len(needle)):
             return idx
         start = idx + 1
+    # Passadas as primeiras ocorrências, Knuth-Morris-Pratt percorre o resto uma vez e preserva as sobreposições.
+    volta = array("I", [0]) * len(needle)
+    k = 0
+    for i in range(1, len(needle)):
+        while k and needle[i] != needle[k]:
+            k = volta[k - 1]
+        k += needle[i] == needle[k]
+        volta[i] = k
+    k = 0
+    for i in range(start, len(haystack)):
+        while k and haystack[i] != needle[k]:
+            k = volta[k - 1]
+        k += haystack[i] == needle[k]
+        if k == len(needle):
+            if _lexical_boundaries(haystack, i - k + 1, k):
+                return i - k + 1
+            k = volta[k - 1]
+    return -1
 
 
-def compare(trecho: str, texto_oficial: str, mode: str = "literal", *, exact_only: bool = False) -> CmpResult:
-    """Compara `trecho` com `texto_oficial` no modo dado."""
-    norm_t, tr_t = normalize(trecho, mode)
+def compare(trecho: str, texto_oficial: str, mode: str = "literal", *, exact_only: bool = False,
+            trecho_normalizado: tuple[str, list[str]] | None = None) -> CmpResult:
+    """Compara `trecho` com `texto_oficial` no modo dado.
+
+    `trecho_normalizado` é `normalize(trecho, mode)` já calculado, para quem compara o mesmo trecho muitas vezes."""
+    norm_t, tr_t = trecho_normalizado or normalize(trecho, mode)
     norm_o, tr_o = normalize(texto_oficial, mode)
     transforms = list(dict.fromkeys(tr_t + tr_o))  # únicos, ordem estável
 
@@ -207,9 +230,12 @@ def compare(trecho: str, texto_oficial: str, mode: str = "literal", *, exact_onl
     if exact_only:
         return CmpResult("no_match", None, None, transforms, None)
 
-    # Partial: maior subsequência comum (ratio) via difflib
-    matcher = difflib.SequenceMatcher(a=norm_t, b=norm_o, autojunk=False)
-    blocks = matcher.get_matching_blocks()
+    # Partial: maior subsequência comum (ratio) via difflib. Quando nem o bloco comum (no máximo o texto oficial
+    # inteiro) nem a razão global podem chegar a 85%, o comparador não roda.
+    alcancavel = (len(norm_o) >= 0.85 * len(norm_t)
+                  or 2.0 * len(norm_o) / (len(norm_t) + len(norm_o)) >= 0.85)
+    matcher = difflib.SequenceMatcher(a=norm_t, b=norm_o, autojunk=False) if alcancavel else None
+    blocks = matcher.get_matching_blocks() if matcher else []
     # maior bloco contínuo
     best = max(blocks, key=lambda b: b.size) if blocks else None
     if best and best.size >= 0.85 * len(norm_t) and best.size > 0:
@@ -240,7 +266,7 @@ def compare(trecho: str, texto_oficial: str, mode: str = "literal", *, exact_onl
         return CmpResult("partial", start, end, transforms, diff[:2000], why)
 
     # ratio global como fallback para partial
-    ratio = matcher.ratio()
+    ratio = matcher.ratio() if matcher else 0.0
     if ratio >= 0.85:
         diff = "\n".join(
             difflib.unified_diff(
