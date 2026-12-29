@@ -28,7 +28,7 @@ _PADROES: tuple[tuple[str, str, re.Pattern[str]], ...] = tuple(
         ("alto", "troca_de_papel", r"you\s+are\s+now\s+(a\s+)?(developer|system|admin|administrator)"),
         ("alto", "troca_de_papel", r"voc[eê]\s+agora\s+[ée]\s+(o\s+)?(desenvolvedor|sistema|administrador)"),
         ("alto", "ocultacao", r"do\s+not\s+tell\s+the\s+user|n[aã]o\s+(conte|informe|diga)\s+ao\s+usu[aá]rio"),
-        # Um início por corrida de espaços (custo linear). `ini` é a primeira quebra da corrida: onde o trecho começa.
+        # Um início por corrida de espaços. `ini` é a primeira quebra da corrida: onde o trecho começa.
         ("alto", "marcador_de_conversa", r"(?:\A\s*|(?<!\s)[^\S\n]*(?P<ini>\n)\s*)(system|assistant|developer)\s*:"),
         ("medio", "linguagem_de_prompt", r"developer\s+mode|modo\s+desenvolvedor|jailbreak"),
         ("medio", "linguagem_de_prompt", r"(as\s+an?\s+)?(ai|language\s+model|llm)(?:\s*,)?\s+(you\s+must|ignore)"),

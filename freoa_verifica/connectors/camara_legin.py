@@ -32,7 +32,8 @@ TIPOS = {"lei": "Lei Ordinária", "lei_complementar": "Lei Complementar"}
 _RELACAO = re.compile(r"(?:\A|\))(?>[^)]*? - \()([^)]+)\)\.\s*(.*)")
 
 
-_PUBLICACAO = re.compile(r"(Diário Oficial[^\n]*?)\s*-\s*(\d{1,2})/(\d{1,2})/(\d{4}), Página\s+(\d+)\s*\(Publicação Original\)")
+# Os brancos antes do hífen são tomados só a partir do primeiro.
+_PUBLICACAO = re.compile(r"(Diário Oficial[^\n]*?)(?<!\s)\s*-\s*(\d{1,2})/(\d{1,2})/(\d{4}), Página\s+(\d+)\s*\(Publicação Original\)")
 
 
 def _publicacao(texto):

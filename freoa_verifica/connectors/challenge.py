@@ -191,7 +191,7 @@ _FECHA_SCRIPT = re.compile(r"\s*</script\s*>", re.I)
 def _sem_biblioteca_lateral(text: str) -> str:
     """Biblioteca de um formulário lateral não é uma página de desafio: remove `<script src=…recaptcha|hcaptcha…></script>`.
 
-    Reconhece a mesma linguagem da expressão única que substituiu, em tempo quase linear: as posições de `>`, aspas e
+    Reconhece a mesma linguagem da expressão única que substituiu: as posições de `>`, aspas e
     nomes de biblioteca são levantadas uma vez e cada `src=` é examinado uma vez.
     """
     primeira = _SCRIPT.search(text)
