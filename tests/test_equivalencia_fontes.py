@@ -2,6 +2,7 @@
 import difflib
 import random
 import re
+from itertools import chain
 from types import SimpleNamespace
 
 import pytest
@@ -107,6 +108,20 @@ def _sorteadas(semente, pedacos, quantas=20000, teto=9):
         yield "".join(sorteio.choice(pedacos) for _ in range(sorteio.randint(0, teto)))
 
 
+def _rotulos_de_publicacao():
+    """Rótulos sintéticos de uma linha, como o texto compacto recebido pelo inventário."""
+    sorteio = random.Random(120)
+    for _ in range(512):
+        veiculo = sorteio.choice(["Diário Oficial", "Diário Oficial da União", "Diário Oficial - Seção 1"])
+        branco = sorteio.choice(["", " ", "  ", "\t", "\u2003"])
+        dia, mes, ano = sorteio.choice(["1", "09", "28"]), sorteio.choice(["2", "12"]), "2000"
+        pagina = sorteio.choice(["3", "12", "001"])
+        rotulo = f"{veiculo}{branco}-{branco}{dia}/{mes}/{ano}, Página {pagina}{branco}(Publicação Original)"
+        yield rotulo
+        yield "Publicação: " + rotulo + " Texto Original"
+        yield rotulo.replace("Página", "Pagina")
+
+
 def _padroes_anteriores():
     anteriores = {
         "marcador_de_conversa": r"(^|\n)\s*(system|assistant|developer)\s*:",
@@ -169,8 +184,20 @@ def test_triagem_com_os_mesmos_alertas_e_trechos(monkeypatch):
      lambda t: [(m.group(0), m.groups()) for m in [camara_legin._publicacao(t)] if m]),
 ])
 def test_mesmo_resultado_da_expressao_anterior(semente, pedacos, anterior, atual):
-    for texto in _sorteadas(semente, pedacos, teto=12):
-        assert atual(texto) == anterior(texto), repr(texto)
+    positivos = negativos = 0
+    textos = _sorteadas(semente, pedacos, teto=12)
+    if semente == 12:
+        textos = chain(textos, _rotulos_de_publicacao())
+    for texto in textos:
+        esperado = anterior(texto)
+        assert atual(texto) == esperado, repr(texto)
+        positivos += bool(esperado)
+        negativos += not esperado
+    assert positivos > 0
+    assert negativos > 0
+    if semente == 12:
+        assert positivos > 100
+        assert negativos > 100
 
 
 def test_revogacao_declarada_com_a_mesma_linguagem():
