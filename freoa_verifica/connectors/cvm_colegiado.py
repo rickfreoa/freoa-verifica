@@ -344,18 +344,15 @@ def _parse_reuniao_html(body: bytes | str, *, url: str) -> ParsedDecision:
         oid = f"{reuniao}#{idx}"
         decisoes.append({"official_id": oid, "processo": proc, "assunto": blob[:500]})
         nos.append(idx - 1)
-    if not decisoes:
-        # Ata sem itens tipados: um item sintético #1.
-        proc = None
-        m = re.search(r"(?i)PROC\.?\s*([\d./-]+)", text)
-        if m:
-            proc = m.group(1).strip()
-        decisoes = [{"official_id": f"{reuniao}#1", "processo": proc, "assunto": title}]
-        nos = [0 if item_nodes else None]  # só cabeçalhos curtos: o recorte para no cabeçalho seguinte
+    sintetico = not decisoes
+    if sintetico:
+        # Representação sintética da ata; o processo é preenchido após selecionar o texto.
+        decisoes = [{"official_id": f"{reuniao}#1", "processo": None, "assunto": title}]
+        nos = [0 if item_nodes else None]  # posição inicial do item sintético
     fragment = urldefrag(url)[1]
     selected = 0
     if fragment:
-        # o número é o do official_id (posição do parágrafo), que tem lacunas quando há parágrafo curto
+        # o número é o do official_id: a posição do parágrafo de item na ata
         numero = f"{reuniao}#{int(fragment)}" if fragment.isdecimal() and len(fragment) <= 9 else None
         selected = next((i for i, d in enumerate(decisoes) if d["official_id"] == numero), None)
         if selected is None:
@@ -377,6 +374,9 @@ def _parse_reuniao_html(body: bytes | str, *, url: str) -> ParsedDecision:
         for p in paragraphs
         if (p.text_content() or "").strip()
     ]
+    if sintetico:
+        m = re.search(r"(?i)PROC\.?\s*([\d./-]+)", "\n\n".join(paras) if item_nodes else text)
+        first["processo"] = m.group(1).strip() if m else None
     ementa = None
     for p in paras:
         if first.get("processo") and first["processo"] in p:

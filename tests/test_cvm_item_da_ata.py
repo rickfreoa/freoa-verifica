@@ -39,7 +39,7 @@ def _confere(parsed, n: int) -> None:
 
 
 @pytest.mark.parametrize("curto", ['<p class="text-uppercase">OUTROS</p>', '<p class="text-uppercase"> </p>'])
-def test_item_curto_no_meio_nao_desalinha_os_seguintes(curto):
+def test_numeracao_segue_o_paragrafo(curto):
     corpo = _ata(_numerado(1), curto, _numerado(3), _numerado(4))
     for n in (1, 3, 4):
         parsed = _parse(corpo, n)
@@ -55,7 +55,7 @@ def test_numero_sem_item_e_recusado(fragmento):
     assert exc.value.reason == "item_nao_encontrado"
 
 
-def test_item_curto_no_inicio_sem_fragmento():
+def test_sem_fragmento_vem_o_primeiro_item():
     _confere(_parse(_ata('<p class="text-uppercase">OUTROS</p>', _numerado(2), _numerado(3))), 2)
 
 
@@ -67,26 +67,36 @@ _CURTO = '<p class="text-uppercase">OUTROS</p>'
     ((_numerado(1), _CURTO, _CURTO, _numerado(4), _numerado(5)), (4, 5)),
     ((_CURTO, _numerado(2), _numerado(3)), (2, 3)),
 ])
-def test_ultimo_item_depois_de_item_curto_e_entregue(blocos, numeros):
+def test_ultimo_item_e_entregue(blocos, numeros):
     corpo = _ata(*blocos)
     for n in numeros:
         _confere(_parse(corpo, n), n)
 
 
-def test_ata_sem_item_curto_conserva_os_numeros():
+def test_ata_com_itens_completos_numera_em_sequencia():
     corpo = _ata(_numerado(1), _numerado(2), _numerado(3))
     _confere(_parse(corpo), 1)
     for n in (1, 2, 3):
         _confere(_parse(corpo, n), n)
 
 
-def test_ata_so_com_cabecalhos_curtos_nao_junta_processos():
+def test_item_unico_usa_so_o_proprio_recorte():
     corpo = _ata('<p class="text-uppercase">PROC. 123</p>', "<p>Deliberação marca1 do primeiro.</p>",
                  '<p class="text-uppercase">PROC. 456</p>', "<p>Deliberação marca2 do segundo.</p>")
     for fragmento in (None, 1):
         parsed = _parse(corpo, fragmento)
         assert parsed.metadata["processo"] == "123"
         assert "marca1" in parsed.text and "marca2" not in parsed.text and "456" not in parsed.text
+
+
+def test_item_sem_processo_no_recorte_fica_sem_processo():
+    corpo = _ata('<p class="text-uppercase">OUTROS</p>', "<p>Deliberação marca1 do primeiro.</p>",
+                 '<p class="text-uppercase">PROC. 456</p>', "<p>Deliberação marca2 do segundo.</p>")
+    for fragmento in (None, 1):
+        parsed = _parse(corpo, fragmento)
+        assert parsed.metadata["processo"] is None
+        assert [d["processo"] for d in parsed.metadata["decisoes"]] == [None]
+        assert "marca1" in parsed.text and "marca2" not in parsed.text
 
 
 @pytest.mark.parametrize("numero", ["0", "00", "\uff10", "\u00b2", "9" * 5000],
@@ -122,7 +132,7 @@ PASTA = f"https://conteudo.cvm.gov.br/decisoes/{ANO}/{ANO}0107_R1/"
 
 
 def _coleta(svc, monkeypatch, *, coletar_ata=True, data_individual=None):
-    """Coleta real (semente → conector → banco) da ata com o item 2 curto; só o transporte é sintético.
+    """Exercita semente, conector e banco com ata e transporte sintéticos.
 
     `data_individual` (AAAAMMDD) acrescenta a decisão individual do processo do item 3."""
     ata = PASTA + f"{ANO}0107_R1.html"
@@ -189,9 +199,7 @@ def test_registro_de_ata_sozinho_nao_sustenta_verified(tmp_path, monkeypatch, of
 
 
 def test_item_da_ata_presente_impede_afirmar_unicidade_da_decisao_individual(tmp_path, monkeypatch, offline):
-    """Com o item 3 da mesma reunião no acervo, a decisão individual do processo não é a única: `unknown`.
-
-    A versão anterior deixava o item ausente e respondia `verified` na citação com data."""
+    """Com o item 3 da mesma reunião no acervo, a decisão individual do processo não é a única: `unknown`."""
     with Verifica(tmp_path) as svc:
         _coleta(svc, monkeypatch, data_individual=f"{ANO}0107")
         for resposta in _confirmacoes(svc):

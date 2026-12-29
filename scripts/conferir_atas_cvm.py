@@ -1,4 +1,4 @@
-"""Confere itens de ata do Colegiado da CVM gravados com o texto de outro item, ou que ficaram ausentes.
+"""Confere os itens de ata do Colegiado da CVM gravados no banco contra o HTML guardado.
 
 SÓ CONFERE: não repara, não grava, não cria arquivo no diretório de dados e não usa a rede. Relê, com o leitor desta
 versão, o HTML guardado de cada ata e compara com o banco. Mostra só identificador, processo e motivo:
@@ -6,13 +6,18 @@ versão, o HTML guardado de cada ata e compara com o banco. Mostra só identific
 - texto_diverge / processo_diverge: o registro não corresponde ao item do seu número;
 - recibo_diverge: o registro aponta a captura pedida para outro número;
 - sem_item_na_ata: o número gravado não tem item na ata;
-- item_possivelmente_ausente: a captura mais recente da ata tem o item e o banco não. Só é apontado quando um
-  parágrafo curto desloca a numeração, e não prova o defeito (a coleta pode não ter pedido o item);
+- item_possivelmente_ausente: a captura mais recente da ata tem o item e o banco não. Só é procurado em ata de
+  numeração com lacunas; a coleta pode não ter pedido o item;
 - nao_conferido: sem documento ou captura, ou HTML guardado ausente, corrompido ou ilegível.
 
 Pare o serviço antes: com escrita pendente (WAL), o banco inteiro é copiado para a pasta temporária.
 
 Alcance: registros `reuniao=…#N` e atas com captura no banco. Ata de que nada foi guardado não aparece.
+
+Confira os registros anteriores antes de utilizá-los. A sincronização comum preserva os marcos de coleta.
+A recoleta não substitui o número de processo já gravado e se limita aos
+anos do corpus semente e às atas ainda listadas pela fonte.
+Não use registros que continuem apontados ou não conferidos. Repita a conferência após a recoleta.
 
 Uso:
   python scripts/conferir_atas_cvm.py --home DIR
@@ -33,6 +38,16 @@ from urllib.parse import urldefrag
 from freoa_verifica.connectors import cvm_colegiado as cvm
 from freoa_verifica.cotejo_relatorio import _abrir_sem_tocar, _ler_blob
 from freoa_verifica.texto_resposta import texto_da_resposta
+
+
+# Os itens já marcados como coletados só são refeitos depois de apagados os marcos.
+ORIENTACAO = """Para refazer os registros apontados (a sincronização comum pula o que já consta coletado):
+  1. pare o serviço e copie o diretório de dados;
+  2. apague os marcos de coleta das atas:
+     python -c "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.execute('DELETE FROM sync_state WHERE fonte=?', ['cvm_colegiado_doc']); c.commit()" DIR/verifica.sqlite3
+  3. fv --home DIR sync --semente --fontes cvm_colegiado
+  4. confira de novo. Só são refeitos os anos do corpus semente e as atas que a fonte ainda lista;
+     A coleta refaz o texto, não o número de processo já gravado. Não use registro que siga apontado."""
 
 
 def _ata_da_captura(captura: dict) -> tuple[str | None, str]:
@@ -92,8 +107,7 @@ def conferir(home: Path) -> tuple[int, list[tuple[str, str, str]]]:
         oid = registro["official_id"]
         tipos = documentos.get(registro["id"], {})
         conferir_docs = [tipos.get("inteiro_teor") or tipos.get("ementa")]
-        # até a 1.1 o item curto ficava só na 'ementa' (texto integral), e a recaptura curta não tirava o inteiro
-        # teor anterior: ementa de outra captura é conferida por ela mesma
+        # ementa e inteiro teor podem vir de capturas diferentes: cada um é conferido pela sua
         if "inteiro_teor" in tipos and "ementa" in tipos and (
                 tipos["ementa"]["capture_id"] != tipos["inteiro_teor"]["capture_id"]):
             conferir_docs.append(tipos["ementa"])
@@ -133,6 +147,8 @@ def main(argv: list[str] | None = None) -> int:
     for achado in achados:
         print("  ".join(achado))
     print(f"{lidos} registro(s) de ata lido(s); {len(achados)} apontamento(s). Nada foi alterado.")
+    if achados:
+        print(ORIENTACAO)
     if any(a[2] == "nao_conferido" for a in achados):
         return 3
     return 1 if achados else 0
