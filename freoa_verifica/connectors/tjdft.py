@@ -39,7 +39,13 @@ MAX_TAMANHO = 50
 MIN_INTEIRO_TEOR = 1000
 _CACHE_MAX = 4096
 _BASES = {"acordaos", "decisoes"}
-_TAG_RE = re.compile(r"<\s*/?\s*[a-zA-Z][^>]*>")
+_ABERTURA_DE_TAG = re.compile(r"<\s*(?:/\s*)?[a-zA-Z]")
+
+
+def _tem_marcacao(texto: str) -> bool:
+    """`<`, barra opcional, letra e algum `>` depois; a primeira abertura decide, sem repetir a busca do `>`."""
+    m = _ABERTURA_DE_TAG.search(texto)
+    return m is not None and texto.find(">", m.end()) >= 0
 
 
 def _norm(s: str) -> str:
@@ -159,7 +165,7 @@ def avaliar_inteiro_teor(rec: dict[str, Any]) -> tuple[str | None, str | None]:
         raw = rec.get(campo)
         if not isinstance(raw, str) or not raw.strip():
             continue
-        text = _html_text(raw) if _TAG_RE.search(raw) else raw
+        text = _html_text(raw) if _tem_marcacao(raw) else raw
         n = _norm(text)
         # Prova positiva de documento decisório, não só comprimento e número (auditoria 1.2.0).
         cauda = n[-max(600, len(n) // 4):]  # fecho no fim do texto: fragmento inicial não passa

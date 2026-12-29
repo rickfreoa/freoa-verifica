@@ -221,7 +221,7 @@ class BcbConnector(Connector):
             title = str(row.get("title") or f"{tipo_row} {num}")
             assunto = row.get("AssuntoNormativoOWSMTXT") or ""
             if isinstance(assunto, str):
-                assunto = re.sub(r"<[^>]+>", " ", assunto).strip()
+                assunto = _sem_marcacao(assunto).strip()
             out.append(
                 Candidate(
                     source_id=self.id,
@@ -375,6 +375,12 @@ class BcbConnector(Connector):
     def parse(self, resp: Response):
         from freoa_verifica.parsers.isolated import parse_ou_indisponivel
         return parse_ou_indisponivel("bcb_json", texto_do_response(resp), 120.0)
+
+
+def _sem_marcacao(texto: str) -> str:
+    # Depois do último `>` não há marcação: a busca para nele.
+    antes, fecho, depois = texto.rpartition(">")
+    return re.sub(r"<[^>]+>", " ", antes + fecho) + depois
 
 
 def _sem_aspas(valor: str) -> str:

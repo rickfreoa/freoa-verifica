@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import hashlib
 import re
+from array import array
+from bisect import bisect_left
 from typing import Mapping
 
 from freoa_verifica.connectors.base import Unavailable
@@ -179,12 +181,87 @@ def map_transport_error(exc: BaseException, url: str | None = None) -> Unavailab
     return None
 
 
+_SCRIPT = re.compile(r"<script\b", re.I)
+_SRC = re.compile(r"\bsrc\s*=\s*", re.I)
+_BIBLIOTECA = re.compile(r"(?=(recaptcha|hcaptcha))", re.I)
+_FIM_DE_VALOR = re.compile(r"[\s>]")
+_FECHA_SCRIPT = re.compile(r"\s*</script\s*>", re.I)
+
+
 def _sem_biblioteca_lateral(text: str) -> str:
-    # Biblioteca de um formulário lateral não é uma página de desafio.
-    return re.sub(
-        r'''<script\b[^>]*\bsrc\s*=\s*(?:"[^"]*(?:recaptcha|hcaptcha)[^"]*"|'[^']*(?:recaptcha|hcaptcha)[^']*'|[^\s>]*(?:recaptcha|hcaptcha)[^\s>]*)[^>]*>\s*</script\s*>''',
-        '', text, flags=re.I,
-    )
+    """Biblioteca de um formulário lateral não é uma página de desafio: remove `<script src=…recaptcha|hcaptcha…></script>`.
+
+    Reconhece a mesma linguagem da expressão única que substituiu, em tempo quase linear: as posições de `>`, aspas e
+    nomes de biblioteca são levantadas uma vez e cada `src=` é examinado uma vez.
+    """
+    primeira = _SCRIPT.search(text)
+    if primeira is None:
+        return text
+
+    def posicoes_de(padrao, grupo=0, fim=False):
+        # vetor compacto, 4 bytes por posição
+        return array("I", (m.end(grupo) if fim else m.start(grupo) for m in padrao.finditer(text)))
+
+    nomes = posicoes_de(_BIBLIOTECA, 1)
+    if not nomes:
+        return text
+    fins_dos_nomes = posicoes_de(_BIBLIOTECA, 1, fim=True)
+    srcs = posicoes_de(_SRC)
+    if not srcs:
+        return text
+    valores = posicoes_de(_SRC, fim=True)
+    posicoes = {c: posicoes_de(re.compile(c)) for c in (">", '"', "'")}
+    fins_de_valor = posicoes_de(_FIM_DE_VALOR)
+    fechos: dict[int, int | None] = {}  # posição do `>` que encerra a abertura -> fim do elemento
+
+    def proxima(lista, desde):
+        k = bisect_left(lista, desde)
+        return lista[k] if k < len(lista) else None
+
+    def tem_nome(desde, ate):
+        k = bisect_left(nomes, desde)
+        return k < len(nomes) and fins_dos_nomes[k] <= ate
+
+    def fecho(desde):
+        maior = proxima(posicoes[">"], desde)
+        if maior is None:
+            return None
+        if maior not in fechos:
+            m = _FECHA_SCRIPT.match(text, maior + 1)
+            fechos[maior] = m.end() if m else None
+        return fechos[maior]
+
+    def fim_do_elemento(valor):
+        aspas = text[valor:valor + 1]
+        if aspas in ('"', "'"):
+            outra = proxima(posicoes[aspas], valor + 1)
+            if outra is not None and tem_nome(valor + 1, outra):
+                fim = fecho(outra + 1)
+                if fim is not None:
+                    return fim
+        limite = proxima(fins_de_valor, valor)
+        return fecho(valor) if tem_nome(valor, len(text) if limite is None else limite) else None
+
+    partes, copiado, sem_casamento = [], 0, -1
+    for abertura in _SCRIPT.finditer(text, primeira.start()):
+        inicio = abertura.start()
+        maior = proxima(posicoes[">"], inicio + 7)
+        if maior is None:
+            break
+        # Depois de um casamento, ou de uma abertura que falhou antes do mesmo `>` (a primeira vê todos os `src`).
+        if inicio < copiado or maior == sem_casamento:
+            continue
+        primeiro = bisect_left(srcs, inicio + 8)
+        for k in range(bisect_left(srcs, maior) - 1, primeiro - 1, -1):  # o `src` mais à direita decide
+            fim = fim_do_elemento(valores[k])
+            if fim is not None:
+                partes.append(text[copiado:inicio])
+                copiado = fim
+                break
+        else:
+            sem_casamento = maior
+    partes.append(text[copiado:])
+    return "".join(partes)
 
 
 def _kind_from_text(text: str) -> str | None:
