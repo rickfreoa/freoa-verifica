@@ -116,3 +116,61 @@ def test_corte(tmp_path, data, liberada):
         assert list(res) == (urns if liberada else [])
         assert len(registros(svc)) == (len(urns) if liberada else 0)
         assert svc.conn.execute('SELECT count(*) FROM carga_retencao').fetchone()[0] == (0 if liberada else len(urns))
+
+
+# Derivações sintéticas em memória das capturas reais; nenhuma fixture é regravada.
+RECUSAS_PARSER = {
+    'paragrafo_vazio': (r'</h2>', '</h2><p> </p>'),
+    'paragrafo_com_texto': (r'</h2>', '</h2><p>Estranho</p>'),
+    'div_com_texto': (r'</h2>', '</h2><div>Secretaria</div>'),
+    'pedaco_repetido': (r'(<h2>\s*Casa Civil\s*</h2>)', r'\1\1'),
+    'fora_de_ordem': (
+        r'Casa Civil(\s*</h2>\s*<h3>\s*)(Subchefia para Assuntos Jurídicos)',
+        r'\2\1Casa Civil',
+    ),
+    'sequencia_incompleta': (r'<h3>\s*Subchefia para Assuntos Jurídicos\s*</h3>', ''),
+}
+
+
+def _mutar_captura(corpo, padrao, substituto):
+    import re
+
+    novo, quantidade = re.subn(padrao.encode('cp1252'), substituto.encode('cp1252'), corpo, count=1)
+    assert quantidade == 1
+    assert novo != corpo
+    return novo
+
+
+@pytest.mark.parametrize('chave', CASOS)
+@pytest.mark.parametrize('mutacao', RECUSAS_PARSER)
+def test_parser_recusa_pedacos_invalidos(chave, mutacao):
+    corpo = _mutar_captura(par(chave)[1], *RECUSAS_PARSER[mutacao])
+    assert declared_identity(parse_planalto(corpo)) == (None, None)
+
+
+@pytest.mark.parametrize('numero,ano,data', REAIS)
+@pytest.mark.parametrize('bloco', ['<h4> </h4>', '<br><br>', '<div></div>', ' \n\t '],
+                         ids=['h4_vazio', 'br', 'div_vazio', 'espacos'])
+def test_parser_descarta_bloco_sem_texto(numero, ano, data, bloco):
+    corpo = par(f'planalto_lei_{numero}_{ano}_0098')[1]
+    original = parse_planalto(corpo)
+    doc = parse_planalto(_mutar_captura(corpo, r'</h2>', '</h2>' + bloco))
+    key = WorkKey('federal', 'lei', numero, ano)
+    assert declared_identity(doc) == declared_identity(original) == (key, data)
+    assert validate_identity(key, doc, data) == key
+    for outra in [WorkKey('federal', 'lei', '99999', ano), WorkKey('federal', 'lei', numero, ano + 1)]:
+        with pytest.raises(IdentityMismatch):
+            validate_identity(outra, doc)
+
+
+@pytest.mark.parametrize('numero,ano,data', REAIS)
+def test_parser_numero_mutado_nao_confirma_original(numero, ano, data):
+    corpo = par(f'planalto_lei_{numero}_{ano}_0098')[1]
+    doc = parse_planalto(_mutar_captura(corpo, r'(LEI Nº 12\.)\d', r'\g<1>0'))
+    key_mutada = WorkKey('federal', 'lei', numero[:2] + '0' + numero[3:], ano)
+    original = WorkKey('federal', 'lei', numero, ano)
+    assert key_mutada != original
+    assert declared_identity(doc) == (key_mutada, data)
+    assert validate_identity(key_mutada, doc, data) == key_mutada
+    with pytest.raises(IdentityMismatch):
+        validate_identity(original, doc)

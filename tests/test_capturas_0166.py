@@ -1,6 +1,7 @@
 """0166: capturas reais com o cabeçalho partido em parágrafos; sem rede.
 
-Só confere proveniência, forma dos bytes e admissão offline. A regra de epígrafe é da 0167.
+Confere proveniência, bytes, admissão offline e identidade exata na estabilidade,
+conforme a classificação da 0167, que substitui a cobertura transitória da 0166.
 """
 import copy
 import hashlib
@@ -24,6 +25,11 @@ CASOS = {
     "planalto_lei_12973_2014_0098": "lei n 12.973, de 13 de maio de 2014",
 }
 PECAS = ["presidencia da republica", "casa civil", "subchefia para assuntos juridicos"]
+IDENTIDADES = {
+    "planalto_lei_12431_2011_0098": (identity.WorkKey("federal", "lei", "12431", 2011), "2011-06-24"),
+    "planalto_lei_12846_2013_0098": (identity.WorkKey("federal", "lei", "12846", 2013), "2013-08-01"),
+    "planalto_lei_12973_2014_0098": (identity.WorkKey("federal", "lei", "12973", 2014), "2014-05-13"),
+}
 ANTERIORES = {
     "planalto_cf_1988_compilada_0098": None,  # hash do recibo conferido por test_importacao_navegador_0098
     "planalto_lei_14711_2023_0098": "99f31296e5ad5e3af739b338ecfa4e3a91713939ae14867d6d237db47e85c31f",
@@ -60,11 +66,11 @@ def test_cabecalho_partido(chave, monkeypatch):
 
 
 @pytest.mark.parametrize("chave", CASOS)
-def test_captura_sem_identidade_fora_da_estabilidade_normativa(chave):
+def test_captura_com_identidade_exata_na_estabilidade_normativa(chave):
     from tests.test_r3_regressions import NORMAS
 
-    assert identity.declared_identity(parse_planalto(par(chave)[1])) == (None, None)
-    assert chave not in NORMAS
+    assert identity.declared_identity(parse_planalto(par(chave)[1])) == IDENTIDADES[chave]
+    assert chave in NORMAS
 
 
 def test_normas_comuns_preservadas_na_estabilidade():
@@ -76,7 +82,7 @@ def test_normas_comuns_preservadas_na_estabilidade():
         and (chave.startswith("planalto_") or chave.endswith("consolid_docx")
              or chave == "bcb_res_cmn_4966")
     }
-    assert set(NORMAS) == candidatas - CASOS.keys()
+    assert set(NORMAS) == candidatas
     assert set(ANTERIORES) <= set(NORMAS)
 
 

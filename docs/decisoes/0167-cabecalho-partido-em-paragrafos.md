@@ -35,6 +35,31 @@ também podem ser partidos em três blocos por esta regra. Não há captura real
 partida desses dois literais: sua cobertura nova é sintética e rotulada.
 R1 a R6, gramática, prefixos e normalização da 0128 ficam intactos.
 
+## Classificação das capturas da 0166
+
+Esta decisão substitui a seção "Cobertura de regressão (D5, rodada 3)" da
+0166, sem editar aquele registro. As três capturas
+`planalto_lei_12431_2011_0098`, `planalto_lei_12846_2013_0098` e
+`planalto_lei_12973_2014_0098` passam a ter identidade declarada exata e entram
+na seleção `NORMAS` da estabilidade normativa. As identidades e datas são,
+respectivamente, lei federal 12431/2011, `2011-06-24`; lei federal 12846/2013,
+`2013-08-01`; e lei federal 12973/2014, `2014-05-13`.
+
+## Alcance da recusa de vazio entre pedaços
+
+A recusa vale para a sequência de linhas que o parser entrega a
+`epigrafe_propria`. Um `<p>` vazio entre pedaços é linha vazia e recusa.
+Texto só de espaços fora de `<p>` (espaço entre tags, `<h*>` ou `<div>` sem
+texto, `<br>`) não é linha: `extract_title_ementa` o descarta desde antes da
+0167. Esse descarte permite ler as capturas reais, que têm espaço em branco
+entre `<h1>`, `<h2>` e `<h3>`.
+
+Bloco sem texto não altera o candidato a título, que continua sujeito à
+gramática do ato, a `exigir_data` e a `validate_identity`. O efeito é
+reconhecer a mesma lei, nunca outra. Bloco com texto entre pedaços, em
+qualquer elemento, recusa. `html_devices.py` não muda. Esta precisão e a
+classificação acima não alteram a regra de produto.
+
 ## Versão, corte e limites
 
 O parser Planalto passa de 1.2.15 para 1.2.16. O limiar de compatibilidade
@@ -47,6 +72,4 @@ da rc5. Só retenções anteriores ao corte e com motivo
 e prazo de sete dias não mudam.
 
 O extrator de sinais da 0124 permanece intacto; silêncio não prova revogação
-nem vigência. A atualização da classificação transitória das capturas 0166
-e da seleção da estabilidade normativa depende da resolução do conflito entre
-o aceite da task e sua lista de arquivos proibidos; isso é pendência ao Fable.
+nem vigência.
