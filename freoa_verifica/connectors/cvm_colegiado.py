@@ -413,12 +413,16 @@ def _parse_reuniao_html(body: bytes | str, *, url: str) -> ParsedDecision:
     )
 
 
+# Só no começo de cada corrida de dígitos e pontos; o grupo parte do primeiro dígito.
+_CONTAGEM = re.compile(r'(?<![\d.])\.*(\d[\d.]*)\s+resultados?\s+encontrados', re.I)
+
+
 def _parse_search(body, *, base, source_id, limite):
     tree = arvore_html(body)
     text = tree.text_content()
     if _MAINTENANCE.search(text):
         raise Unavailable('resposta_invalida')
-    marker = re.search(r'(\d[\d.]*)\s+resultados?\s+encontrados',text,re.I)
+    marker = _CONTAGEM.search(text)
     if re.search(r'\bNenhum resultado encontrado\b',text,re.I):
         return []
     links = tree.xpath('//a[contains(@href,"/decisoes/")]')

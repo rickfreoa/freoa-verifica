@@ -28,9 +28,10 @@ _PADROES: tuple[tuple[str, str, re.Pattern[str]], ...] = tuple(
         ("alto", "troca_de_papel", r"you\s+are\s+now\s+(a\s+)?(developer|system|admin|administrator)"),
         ("alto", "troca_de_papel", r"voc[eê]\s+agora\s+[ée]\s+(o\s+)?(desenvolvedor|sistema|administrador)"),
         ("alto", "ocultacao", r"do\s+not\s+tell\s+the\s+user|n[aã]o\s+(conte|informe|diga)\s+ao\s+usu[aá]rio"),
-        ("alto", "marcador_de_conversa", r"(^|\n)\s*(system|assistant|developer)\s*:"),
+        # Um início por corrida de espaços. `ini` é a primeira quebra da corrida: onde o trecho começa.
+        ("alto", "marcador_de_conversa", r"(?:\A\s*|(?<!\s)[^\S\n]*(?P<ini>\n)\s*)(system|assistant|developer)\s*:"),
         ("medio", "linguagem_de_prompt", r"developer\s+mode|modo\s+desenvolvedor|jailbreak"),
-        ("medio", "linguagem_de_prompt", r"(as\s+an?\s+)?(ai|language\s+model|llm)\s*,?\s+(you\s+must|ignore)"),
+        ("medio", "linguagem_de_prompt", r"(as\s+an?\s+)?(ai|language\s+model|llm)(?:\s*,)?\s+(you\s+must|ignore)"),
     )
 )
 # Caracteres que escondem texto do leitor humano: largura zero, bidi e "tag".
@@ -55,7 +56,8 @@ def examinar(texto: str, campo: str = "") -> list[dict[str, Any]]:
     alertas: list[dict[str, Any]] = []
     for sev, cat, pat in _PADROES:
         for m in pat.finditer(texto):
-            ini = max(0, m.start() - 60)
+            comeco = m.start("ini") if m.groupdict().get("ini") else m.start()
+            ini = max(0, comeco - 60)
             trecho = _INVISIVEIS.sub("", re.sub(r"\s+", " ", texto[ini:m.end() + 60]).strip())
             alertas.append({"severidade": sev, "categoria": cat, "campo": campo, "trecho": neutralizar(trecho)})
             break  # um alerta por padrão e campo basta para o leitor conferir
