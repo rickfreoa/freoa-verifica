@@ -64,7 +64,7 @@ def termo_da_captura(home: Path | None, sha256: str | None, url: str | None, fet
 
 def autoria_declarada(texto: str | None) -> str | None:
     """Autoria só se o próprio documento a declara (`Autor:`/`Autoria:` em linha própria); nunca inferida."""
-    achado = re.search(r"^\s*Autor(?:ia)?\s*:\s*(\S.*?)\s*$", texto or "", re.M)
+    achado = re.search(r"^[^\S\n]*Autor(?:ia)?\s*:\s*(\S.*?)(?<!\s)\s*$", texto or "", re.M)
     return achado.group(1) if achado else None
 
 

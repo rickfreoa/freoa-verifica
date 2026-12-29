@@ -242,6 +242,15 @@ def _decode_html(body: bytes, headers: dict[str, str] | None = None) -> str:
     return texto_da_resposta(body, h.get("content-type") or h.get("Content-Type"))
 
 
+def _total_declarado(texto: str) -> int | None:
+    # Elemento a elemento, até o `>`; dentro de cada um vale o último `value`.
+    for elemento in re.finditer(r'id="totalResultadoAbaRetornoFiltro-A"[^>]*', texto):
+        m = re.match(r'(?s).*value="(\d+)"', elemento.group())
+        if m:
+            return int(m.group(1))
+    return None
+
+
 def _parse_results(
     body: bytes,
     *,
@@ -250,11 +259,7 @@ def _parse_results(
     headers: dict[str, str] | None = None,
 ) -> list[Candidate]:
     text = _decode_html(body, headers)
-    m_total = re.search(
-        r'id="totalResultadoAbaRetornoFiltro-A"[^>]*value="(\d+)"',
-        text,
-    )
-    total = int(m_total.group(1)) if m_total else None  # a página não diz se é exato: total_exato fica nulo
+    total = _total_declarado(text)  # a página não diz se é exato: total_exato fica nulo
     if total == 0:
         return CandidateList([], total=0)
     if "#%#emptySession#%#" in text:
@@ -263,7 +268,7 @@ def _parse_results(
     tree = arvore_html(text)
     rows = tree.xpath('//tr[contains(@class,"fundocinza1")]')
     if not rows:
-        if m_total is None:
+        if total is None:
             raise Unavailable("resposta_inesperada")
         return CandidateList([], total=total)
     out: list[Candidate] = []

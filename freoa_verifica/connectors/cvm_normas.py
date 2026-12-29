@@ -94,6 +94,14 @@ def _centena(n: int) -> str:
     return f"{(n // 100) * 100:03d}"
 
 
+# Nas três, um início por corrida (trecho entre `>`, dígitos, espaços): cada trecho é lido uma vez. No índice, o grupo atômico fixa o primeiro `<a` do trecho, que decide pelos seguintes, sem guardar retorno.
+_CONTEUDO_DO_INDICE = (r'<article\b|(?:\A|>)(?>[^>]*?<a\b)[^>]*href=["\'][^"\']*'
+                       r'/legislacao/(?:resolucoes/resol|pareceres-orientacao/pare)')
+_CONTAGEM = re.compile(r"(?<!\d)(\d+)\s+resultados?\s+encontrados", re.I)
+# Recebe texto já sem espaço nas pontas.
+_REVOGADOR = re.compile(r"(?is)\bpel[ao]s?\s+(.+?)(?=(?<!\s)\s*(?:[,;.(]|$)|(?<!\s)\s+de\s+\d)")
+
+
 @register
 class CvmNormasConnector(Connector):
     id = "cvm_normas"
@@ -250,7 +258,7 @@ class CvmNormasConnector(Connector):
             user_agent=self.user_agent,
             timeout=45.0,
             session=session,
-            expected_content=r'<(?:article\b|a\b[^>]*href=["\'][^"\']*/legislacao/(?:resolucoes/resol|pareceres-orientacao/pare))',
+            expected_content=_CONTEUDO_DO_INDICE,
         )
         if not session.has_cookie("JSESSIONID"):
             raise Unavailable("sessao_ausente")
@@ -384,7 +392,7 @@ def _parse_list_html(
     total_el = tree.xpath('//*[contains(@class,"orderResults")]//span')
     total_txt = total_el[0].text_content() if total_el else ""
     if not total_txt:
-        m = re.search(r"(\d+)\s+resultados?\s+encontrados", text, re.I)
+        m = _CONTAGEM.search(text)
         total_txt = m.group(0) if m else ""
     m_total = re.search(r"(\d+)", total_txt)
     total = int(m_total.group(1)) if m_total else None
@@ -485,7 +493,7 @@ def ler_situacao_pagina(body: bytes, esperado: tuple[str | None, int | None] | N
     if achado is None:
         return {"situacao": "vigente_declarada", "texto_oficial": None, "ato_revogador": None}
     cancelada = bool(re.search(r"(?i)cancelad", achado[:20]))
-    rev = re.search(r"(?is)\bpel[ao]s?\s+(.+?)(?=\s*(?:[,;.(]|\s+de\s+\d|$))", achado)
+    rev = _REVOGADOR.search(achado)
     return {
         "situacao": "cancelada" if cancelada else "revogada",
         "texto_oficial": re.sub(r"\s+", " ", achado)[:500],
