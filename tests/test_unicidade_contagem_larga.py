@@ -74,9 +74,11 @@ def test_recoleta_e_precedencias(tmp_path, monkeypatch, caso, prova_antes, via):
             varreduras.append(1)
             return original(self, *args)
         monkeypatch.setattr(type(svc), "_excedentes_unicidade", contar)
-        antes = [tuple(r) for r in svc.conn.execute("SELECT * FROM meta ORDER BY key")]
+        # A abertura e o fecho da listagem (0112, adendo de 29/12/2026) são acréscimos à parte: provas e recibos não mudam.
+        fora_da_listagem = "SELECT * FROM meta WHERE key NOT LIKE '%listagem_multipla:%' ORDER BY key"
+        antes = [tuple(r) for r in svc.conn.execute(fora_da_listagem)]
         ident = _chamar(_ambiente(svc, monkeypatch), via, "verificar_citacao", citacao=CITACAO)["identity"]
-        assert antes == [tuple(r) for r in svc.conn.execute("SELECT * FROM meta ORDER BY key")]
+        assert antes == [tuple(r) for r in svc.conn.execute(fora_da_listagem)]
         assert "prova_unicidade" not in json.dumps(ident)
         if caso in ("22", "23"):
             assert ident["status"] == "unavailable", ident
