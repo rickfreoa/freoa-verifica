@@ -827,8 +827,10 @@ class StjConnector(Connector):
                 url_linha = "json_extract(fts_stj.payload,'$._resource_url')"
                 livre = (livre + " AND NOT EXISTS (SELECT 1 FROM h.capture c WHERE c.sha256=json_extract(fts_stj.payload,'$._resource_sha256') "  # noqa: S608
                          "AND c.fetched_at=json_extract(fts_stj.payload,'$._resource_fetched_at') "
+                         f"AND {importlib.import_module('freoa_verifica.store.repo').recibo_tipo_valido_sql('c')} "
                          "AND (fv_em_api(c.url) OR fv_em_api(c.final_url)) "
                          "AND NOT EXISTS (SELECT 1 FROM h.capture p WHERE p.sha256=c.sha256 AND p.fetched_at=c.fetched_at "
+                         f"AND {importlib.import_module('freoa_verifica.store.repo').recibo_tipo_valido_sql('p')} "
                          "AND NOT (fv_em_api(p.url) OR fv_em_api(p.final_url)) "
                          f"AND (p.url={url_linha} OR p.final_url={url_linha})))")
             try:
@@ -849,7 +851,11 @@ class StjConnector(Connector):
         try:
             c = sqlite3.connect(banco.resolve().as_uri() + "?mode=ro", uri=True)
             try:
-                recibos = c.execute("SELECT url, final_url FROM capture WHERE sha256=? AND fetched_at=?", (sha, quando)).fetchall()
+                recibos = c.execute(
+                    "SELECT url, final_url FROM capture WHERE sha256=? AND fetched_at=? "  # noqa: S608 - predicado SQL interno
+                    f"AND {importlib.import_module('freoa_verifica.store.repo').recibo_tipo_valido_sql()}",
+                    (sha, quando),
+                ).fetchall()
             finally:
                 c.close()
         except sqlite3.Error as exc:
