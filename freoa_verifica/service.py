@@ -4018,14 +4018,18 @@ class Verifica:
         return lida
 
     def _abrir_listagem(self, key, *, se_a_ultima_for: str | None = None, se_a_ultima_nao_for: str | None = None) -> str | None:
-        chave, marca = self._chave_listagem(key), new_ulid()
-        self.conn.execute(
+        return self._abrir_listagem_chave(self.conn, self._chave_listagem(key), se_a_ultima_for, se_a_ultima_nao_for)
+
+    @staticmethod
+    def _abrir_listagem_chave(conn, chave, se_a_ultima_for=None, se_a_ultima_nao_for=None):
+        marca = new_ulid()
+        conn.execute(
             "INSERT INTO meta(key, value) SELECT ? || printf('%09d', COALESCE(CAST(substr(k, ?) AS INTEGER), 0) + 1), ? "
             "FROM (SELECT MAX(key) AS k FROM meta WHERE key > ? AND key < ?) WHERE (? IS NULL OR k = ?) AND (? IS NULL OR k <> ?)",
             (chave, len(chave) + 1, marca, chave, chave + ":", se_a_ultima_for, se_a_ultima_for,
              se_a_ultima_nao_for, se_a_ultima_nao_for))
-        self.conn.commit()
-        aberta = self.conn.execute("SELECT key FROM meta WHERE key > ? AND key < ? AND value = ?",
+        conn.commit()
+        aberta = conn.execute("SELECT key FROM meta WHERE key > ? AND key < ? AND value = ?",
                                    (chave, chave + ":", marca)).fetchone()
         return aberta[0] if aberta else None
 

@@ -88,9 +88,20 @@ data, e uma listagem só de outra data não fecharia a que ficou aberta. Havendo
 processo se gravam, mesmo que a citação tenha data, e um que falhe impede também a confirmação datada dos demais. A
 falha de leitura ali interrompe a busca antes de qualquer gravação e conserva `unavailable`.
 
-Falha da própria listagem, ou de um único item listado, conserva `unavailable`. Limites: o registro não acompanha o
-snapshot, e o lote parcial restaurado em outro acervo volta a responder pela data; acervo povoado sem que a fonte tenha
-sido consultada pela chave não tem listagem a conferir; julgado guardado antes com outra classe ou outro número, ou que
+A listagem aberta acompanha o snapshot integral (`export_snapshot`, sem `filtros`): para cada chave cuja última
+listagem está aberta, exporta-se essa abertura na `meta`, sem fechos nem listagens fechadas. Na instalação, cada chave
+com abertura no pacote recebe uma listagem nova, com o número seguinte ao último do destino e a mesma expressão de
+`_abrir_listagem`, antes da publicação dos julgados ou na mesma transação. A instalação nunca grava fecho; a listagem
+aberta no destino continua aberta, qualquer que seja o pacote. A confirmação pelo acervo, com ou sem data, offline ou
+online, por prova anterior ou por registro único, espera a consulta normal à fonte, a leitura e a gravação de todos
+os listados. O recorte oficial (`construir_banco_recorte` e `snapshot_recorte.py`) permanece inalterado.
+
+No STJ, um espelho visível e um oculto por veto mantêm `unknown`/`UNICIDADE_NAO_DEMONSTRADA`, inclusive na citação
+datada. É recusa deliberada em excesso, a rever na 1.4.1.
+
+Falha da própria listagem, ou de um único item listado, conserva `unavailable`. Limites: pacote exportado por versão
+anterior não traz o registro de abertura; acervo povoado sem que a fonte tenha sido consultada pela chave não tem
+listagem a conferir; julgado guardado antes com outra classe ou outro número, ou que
 segue vetado depois de lido, e listagem que a fonte não declara completa, mantêm a listagem aberta, e a resposta segue
 `unknown`; sem poder escrever no banco, a abertura não se registra, a chamada não confirma e a seguinte julga pelo
 acervo que já existia.

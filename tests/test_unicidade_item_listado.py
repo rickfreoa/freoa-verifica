@@ -4,7 +4,9 @@ Dado sintético, sem rede.
 """
 import hashlib
 import sqlite3
+from contextlib import closing
 from dataclasses import replace
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -826,3 +828,138 @@ def test_stj_item_oculto_conta_como_listado(svc, monkeypatch, resolucao):
     monkeypatch.setenv("FV_OFFLINE", "1")
     for citacao in (com_data, sem_data):
         assert _identidade(svc, monkeypatch, _so_um("stj"), citacao)["status"] == "unknown", citacao
+
+
+def _linhas_listagem(conn):
+    return [tuple(r) for r in conn.execute(
+        "SELECT key,value FROM meta WHERE key GLOB 'listagem_multipla:*' "
+        "OR key GLOB 'fecho_listagem_multipla:*' ORDER BY key")]
+
+
+@pytest.mark.parametrize("tribunal", TRES)
+@pytest.mark.parametrize("etapa", ["obtencao", "leitura", "gravacao", "parcial"])
+@pytest.mark.parametrize("estado_destino", ["novo", "fechado", "aberto"])
+def test_listagem_aberta_acompanha_snapshot(svc, monkeypatch, tmp_path, tribunal, etapa, estado_destino):
+    from freoa_verifica import snapshot
+
+    com_data, sem_data = _par(tribunal)
+    key = extract(com_data)[0].decision
+    assert _identidade(svc, monkeypatch, _um(tribunal), sem_data)["status"] == "verified"
+    fonte = _parcial(tribunal) if etapa == "parcial" else _dois(tribunal)
+    with monkeypatch.context() as m:
+        if etapa == "obtencao":
+            baixar = fonte.fetch
+
+            def obter(c):
+                if c.key == "d2":
+                    raise Unavailable("EVIDENCIA_AUSENTE")
+                return baixar(c)
+
+            m.setattr(fonte, "fetch", obter)
+        elif etapa == "leitura":
+            fonte = _dois(tribunal, ao_ler=ValueError("ilegível"))
+        elif etapa == "gravacao":
+            gravar = svc._index_candidate_juris
+
+            def registrar(conector, cand, **kw):
+                return None if cand.key == "d2" else gravar(conector, cand, **kw)
+
+            m.setattr(svc, "_index_candidate_juris", registrar)
+        assert _identidade(svc, m, fonte, com_data.replace("01/01", "02/01"))["status"] != "verified"
+    aberta, pendente = svc._estado_listagem(key)
+    assert pendente
+    with monkeypatch.context() as m:
+        m.setenv("FV_OFFLINE", "1")
+        for citacao in (com_data, sem_data):
+            _recusa(_identidade(svc, m, fonte, citacao))
+    pacote = tmp_path / "pacote"
+    assert svc.snapshot_export(pacote)["status"] == "ok"
+    with closing(sqlite3.connect(pacote / "verifica.sqlite3")) as banco:
+        assert _linhas_listagem(banco) == [(aberta, svc.conn.execute(
+            "SELECT value FROM meta WHERE key=?", (aberta,)).fetchone()[0])]
+    with Verifica(tmp_path / "destino") as destino:
+        if estado_destino != "novo":
+            for _ in range(3):
+                anterior = destino._abrir_listagem(key)
+                assert destino._fechar_listagem(key, anterior, anterior)
+            if estado_destino == "aberto":
+                destino._abrir_listagem(key)
+        anterior = destino._estado_listagem(key)[0]
+        fechos = [r for r in _linhas_listagem(destino.conn) if r[0].startswith("fecho_")]
+        publicar, vistos = snapshot.os.replace, []
+
+        def acompanhar(origem, alvo):
+            if Path(origem).name == "merged.sqlite3":
+                with closing(sqlite3.connect(origem)) as banco:
+                    linhas = _linhas_listagem(banco)
+                    ultima = max(k for k, v in linhas if k.startswith("listagem_multipla:"))
+                    assert "fecho_" + ultima not in dict(linhas)
+                    assert anterior is None or ultima > anterior
+                    assert banco.execute("SELECT count(*) FROM decision").fetchone()[0] > 0
+                    vistos.append(ultima)
+            return publicar(origem, alvo)
+
+        with monkeypatch.context() as m:
+            m.setattr(snapshot.os, "replace", acompanhar)
+            instalado = destino.snapshot_install(pacote, aceitar_nao_vinculado=True)
+        assert instalado["status"] == "ok", instalado
+        atual, pendente = destino._estado_listagem(key)
+        assert pendente and vistos == [atual]
+        assert int(atual.rsplit("@", 1)[1]) == (int(anterior.rsplit("@", 1)[1]) if anterior else 0) + 1
+        assert [r for r in _linhas_listagem(destino.conn) if r[0].startswith("fecho_")] == fechos
+        with monkeypatch.context() as m:
+            m.setenv("FV_OFFLINE", "1")
+            for citacao in (com_data, sem_data):
+                _recusa(_identidade(destino, m, fonte, citacao))
+        _esperam(destino, monkeypatch, _parcial(tribunal), (com_data, sem_data))
+        monkeypatch.delenv("FV_OFFLINE", raising=False)
+        for citacao in (com_data, sem_data):
+            ident = _identidade(destino, monkeypatch, _dois(tribunal), citacao)
+            assert (ident["status"], ident["reason_code"]) == ("verified", "PROCESSO_CONFIRMADO_MAIS_DE_UM_REGISTRO")
+        assert destino._estado_listagem(key)[1] is False
+
+
+@pytest.mark.parametrize("tribunal", TRES)
+@pytest.mark.parametrize("com_fecho", [False, True])
+@pytest.mark.parametrize("destino_aberto", [False, True])
+def test_snapshot_conserva_listagens_do_destino(svc, monkeypatch, tmp_path, tribunal, com_fecho, destino_aberto):
+    com_data, sem_data = _par(tribunal)
+    key = extract(com_data)[0].decision
+    assert _identidade(svc, monkeypatch, _um(tribunal), com_data)["status"] == "verified"
+    if com_fecho:
+        svc._abrir_listagem(key)
+        aberta = svc._abrir_listagem(key)
+        assert svc._fechar_listagem(key, aberta, aberta)
+    pacote = tmp_path / "pacote"
+    assert svc.snapshot_export(pacote)["status"] == "ok"
+    with closing(sqlite3.connect(pacote / "verifica.sqlite3")) as banco:
+        assert _linhas_listagem(banco) == []
+    with Verifica(tmp_path / "destino") as destino:
+        if destino_aberto:
+            destino._abrir_listagem(key)
+        antes = _linhas_listagem(destino.conn)
+        resultado = destino.snapshot_install(pacote, aceitar_nao_vinculado=True)
+        assert resultado["status"] == "ok", resultado
+        assert _linhas_listagem(destino.conn) == antes
+        monkeypatch.setenv("FV_OFFLINE", "1")
+        ident = _identidade(destino, monkeypatch, _um(tribunal), com_data)
+        assert ident["status"] == ("unknown" if destino_aberto else "verified")
+        assert _identidade(destino, monkeypatch, _um(tribunal), sem_data)["status"] == "unknown"
+
+
+@pytest.mark.parametrize("tribunal", TRES)
+def test_mesclagem_abre_listagem_do_pacote(svc, monkeypatch, tmp_path, tribunal):
+    from freoa_verifica.snapshot import _merge_attach
+
+    com_data, _ = _par(tribunal)
+    key = extract(com_data)[0].decision
+    assert _identidade(svc, monkeypatch, _um(tribunal), com_data)["status"] == "verified"
+    aberta = svc._abrir_listagem(key)
+    assert svc._fechar_listagem(key, aberta, aberta)
+    with Verifica(tmp_path / "destino") as destino:
+        anterior = destino._abrir_listagem(key)
+        _merge_attach(destino.home / "verifica.sqlite3", svc.home / "verifica.sqlite3")
+        atual, pendente = destino._estado_listagem(key)
+        assert pendente and atual > anterior
+        assert not any(k.startswith("fecho_") for k, v in _linhas_listagem(destino.conn))
+        assert destino.conn.execute("SELECT count(*) FROM decision").fetchone()[0] == 1

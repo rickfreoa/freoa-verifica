@@ -469,6 +469,11 @@ def export_snapshot(
     else:
         out_conn = connect(export_db)
         derivados.definir(out_conn, derivados.versao(conn))  # o banco exportado herda a versão da origem
+        out_conn.executemany("INSERT INTO meta(key,value) VALUES (?,?)", conn.execute(
+            "SELECT m.key,m.value FROM meta m JOIN "
+            "(SELECT MAX(key) AS k FROM meta WHERE key GLOB 'listagem_multipla:*' "
+            "GROUP BY substr(key,1,instr(key,'@'))) u ON m.key=u.k "
+            "WHERE NOT EXISTS (SELECT 1 FROM meta f WHERE f.key='fecho_' || m.key)"))
         out_conn.commit()
         for t in SNAPSHOT_TABLE_COLUMNS:
             try:
@@ -865,6 +870,10 @@ def _merge_attach(live_db: Path, snap_db: Path) -> list:
         # C6: snapshot de derivados mais novos substitui os modelos locais.
         substituir = (snap_dv or 0) > (local_dv or 0)
         substituidas: list[str] = []
+        from freoa_verifica.service import Verifica
+        for (chave,) in conn.execute(
+                "SELECT DISTINCT substr(key,1,instr(key,'@')) FROM snap.meta WHERE key GLOB 'listagem_multipla:*'"):
+            Verifica._abrir_listagem_chave(conn, chave)
         for table, columns in SNAPSHOT_TABLE_COLUMNS.items():
             no_snap = {r[1] for r in conn.execute(f"PRAGMA snap.table_info({table})")}
             columns = tuple(c for c in columns if c in no_snap)  # snapshot anterior a uma migração aditiva
