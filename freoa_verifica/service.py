@@ -573,23 +573,50 @@ def _classe_norm(value: str | None) -> str:
     return classe_chave(value)
 
 
+# Só se usa `fullmatch`. Cada romano entra por si e cada separador pertence a um só lugar: há uma só repartição de cada
+# trecho.
 _DISPOSITIVO_SO = re.compile(
-    r"art(?:igo)?\.?\s*\d[\d.]*\s*(?:[º°o]|-[A-Z])?"
-    r"(?:\s*,?\s*(?:§\s*\d+\s*[º°o]?|par[aá]grafo\s+[úu]nico|inc(?:iso|\.)?\s*[IVXLCDM]+|[IVXLCDM]+"
+    r"art(?:igo)?\.?\s*\d[\d.]*(?:\s*(?:[º°o]|-[A-Z]))?"
+    r"(?:\s*(?:,\s*)?(?:§\s*\d+(?:\s*[º°o])?|par[aá]grafo\s+[úu]nico|inc(?:iso|\.)?\s*[IVXLCDM]|[IVXLCDM]"
     r"|al[ií]nea\s+[a-z]|al\.\s*[a-z]|[a-z]\)))*\s*\.?",
     re.I)
+
+
+def _separa_norma_e_dispositivo(citacao: str) -> tuple[str, str] | None:
+    r"""Os dois grupos de `^\s*(.+?\d{4})\s+(art(?:igo)?\.?\s*\d.*?)\s*$` (re.I), achados em uma passagem, com o recuo,
+    o trecho da norma e a cauda separados sem recombinação."""
+    inicio = len(citacao) - len(citacao.lstrip())
+    fim = len(citacao.rstrip())
+    ultima_quebra = citacao.rfind("\n", 0, fim)  # o dispositivo não atravessa linha
+    primeira_quebra = citacao.find("\n", inicio)  # nem a norma
+    cabeca = re.compile(r"\s+(art(?:igo)?\.?\s*\d)", re.I)
+    no_recuo = None  # norma só de quatro algarismos: a expressão tomava com eles o último espaço do recuo
+    for ano in re.finditer(r"(?<=\d{4})(?=\s)", citacao):
+        corte = ano.start()
+        if 0 <= primeira_quebra < corte:
+            break
+        m = cabeca.match(citacao, corte) if corte >= inicio + 4 else None
+        if m is None or m.end() <= ultima_quebra:
+            continue
+        if corte > inicio + 4:
+            return citacao[inicio:corte], citacao[m.start(1):fim]
+        no_recuo = corte, m.start(1)
+    if no_recuo and inicio and citacao[inicio - 1] != "\n":
+        return citacao[inicio - 1:no_recuo[0]], citacao[no_recuo[1]:fim]
+    return None
 
 
 def _dispositivo_posposto(citacao: str) -> str:
     """Consulta isolada "<norma> art. N" (sem vírgula, nada além do dispositivo) recebe a vírgula que a
     extração exige em prosa (decisões 0016/0018). Só na citação avulsa; texto corrido segue a regra geral."""
-    m = re.match(r"^\s*(.+?\d{4})\s+(art(?:igo)?\.?\s*\d.*?)\s*$", citacao, re.I)
-    if not m or not _DISPOSITIVO_SO.fullmatch(m.group(2)):
+    partes = _separa_norma_e_dispositivo(citacao)
+    if not partes or not _DISPOSITIVO_SO.fullmatch(partes[1]):
         return citacao
-    norma = parse_one(m.group(1))
-    if norma is None or norma.work is None or norma.path or len(norma.raw.strip()) < len(m.group(1).strip()) - 1:
+    obra, dispositivo = partes
+    norma = parse_one(obra)
+    if norma is None or norma.work is None or norma.path or len(norma.raw.strip()) < len(obra.strip()) - 1:
         return citacao
-    return f"{m.group(1)}, {m.group(2)}"
+    return f"{obra}, {dispositivo}"
 
 
 def _classe_compativel(row, key) -> bool:
