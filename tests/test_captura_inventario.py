@@ -10,6 +10,9 @@ from textwrap import dedent
 
 import pytest
 
+# lê o código-fonte do checkout; fora da seleção da wheel
+pytestmark = pytest.mark.repositorio
+
 
 RAIZ = Path(__file__).resolve().parents[1] / "freoa_verifica"
 PADRAO = re.compile(r"\b(?:FROM|JOIN)\s+(?:\w+\.)?capture\b", re.I)

@@ -452,3 +452,119 @@ def test_dispositivo_confere_presenca_de_fonte(tmp_path, monkeypatch):
         assert chamados
         assert out["status"] != "ok"
         json.dumps(out)
+
+
+def test_cobertura_seleciona_recibos_por_modalidade(tmp_path, monkeypatch):
+    from freoa_verifica.assistida.indicacao import cobertura
+
+    monkeypatch.setenv("FV_OFFLINE", "1")
+    monkeypatch.delenv("FV_READ_ONLY", raising=False)
+    modalidades = ["automatico", "sessao_assistida", "navegador_automatizado", None]
+    with Verifica(home=tmp_path) as svc:
+        svc.conn.execute("INSERT OR IGNORE INTO source(id,authority,profile,hosts_json) "
+                         "VALUES ('planalto','federal','planalto','[]')")
+        trigger = svc.conn.execute(
+            "SELECT sql FROM sqlite_master WHERE name='capture_no_update'"
+        ).fetchone()[0]
+        svc.conn.execute("DROP TRIGGER capture_no_update")
+        try:
+            for n, modalidade in enumerate(modalidades):
+                for valido in (False, True):
+                    url = f"https://example.invalid/recibo/{n}/{int(valido)}"
+                    corpo = b"sintetico"
+                    cid = repo.save_capture(
+                        svc.conn, Response(url, url, 200, {}, corpo,
+                                           hashlib.sha256(corpo).hexdigest(),
+                                           ANTIGA, [], "text/plain"),
+                        "planalto", home=tmp_path,
+                    )
+                    svc.conn.execute(
+                        "UPDATE capture SET modalidade_acesso=?, url=? WHERE id=?",
+                        (modalidade, url if valido else url.encode(), cid),
+                    )
+        finally:
+            svc.conn.execute(trigger)
+        out = cobertura(svc.conn, "planalto")
+        assert out == {
+            "publico_humano": {"declarado": True},
+            "automatico": {"capturas": 1},
+            "navegador_automatizado": {"capturas": 1},
+            "assistido": {"habilitado": True, "capturas": 1},
+            "modalidade_desconhecida": {"capturas": 1},
+            "contagem_parcial": True,
+        }
+
+
+@pytest.mark.parametrize("ausente", [None, "fetched_at", "url", "sha256", "final_url"])
+def test_cobertura_preserva_contagens_do_esquema_anterior(ausente):
+    from freoa_verifica.assistida.indicacao import cobertura
+
+    campos = [c for c in ("fetched_at", "url", "sha256", "final_url")
+              if ausente is not None and c != ausente]
+    with sqlite3.connect(":memory:") as conn:
+        conn.execute("CREATE TABLE capture(source_id TEXT, modalidade_acesso TEXT" +
+                     "".join(f", {c} TEXT" for c in campos) + ")")
+        for quantidade, modalidade in enumerate(
+            ["automatico", "sessao_assistida", "navegador_automatizado", None], 1
+        ):
+            conn.executemany(
+                "INSERT INTO capture(source_id,modalidade_acesso) VALUES (?,?)",
+                [("planalto", modalidade)] * quantidade + [("outra", modalidade)],
+            )
+        assert cobertura(conn, "planalto") == {
+            "publico_humano": {"declarado": True},
+            "automatico": {"capturas": 1},
+            "navegador_automatizado": {"capturas": 3},
+            "assistido": {"habilitado": True, "capturas": 2},
+            "modalidade_desconhecida": {"capturas": 4},
+            "contagem_parcial": True,
+        }
+
+
+@pytest.mark.parametrize("campo", ["url", "final_url", "sha256", "fetched_at"])
+def test_leitura_com_recibo_permitido_preserva_respostas(tmp_path, monkeypatch, campo):
+    monkeypatch.setenv("FV_OFFLINE", "1")
+    monkeypatch.delenv("FV_READ_ONLY", raising=False)
+    corpo = b'[{"id":"sintetico"}]'
+    sha = hashlib.sha256(corpo).hexdigest()
+    url = "https://dadosabertos.web.stj.jus.br/dataset/sintetico.json"
+    origem = "https://dadosabertos.web.stj.jus.br/api/sintetico"
+    with Verifica(home=tmp_path) as svc:
+        svc.conn.execute("INSERT OR IGNORE INTO source(id,authority,profile,hosts_json) "
+                         "VALUES ('stj','STJ','stj','[]')")
+        cid = repo.save_capture(
+            svc.conn, Response(origem, origem, 200, {}, corpo, sha, ANTIGA, [],
+                               "application/json"), "stj", home=tmp_path,
+        )
+        svc.conn.execute("INSERT OR IGNORE INTO capture_marca(capture_id,marca) VALUES (?,?)",
+                         (cid, ROBOTS_VETA_API))
+        _selecionar_tipo(svc.conn, campo)
+        repo.save_capture(
+            svc.conn, Response(url, url, 200, {}, corpo, sha, ANTIGA, [],
+                               "application/json"), "stj", home=tmp_path,
+        )
+        svc.conn.commit()
+    conector = StjConnector(tmp_path / "stj.sqlite")
+    conector.resource_dir.mkdir(exist_ok=True)
+    (conector.resource_dir / f"{sha}.json").write_bytes(corpo)
+    meta = {"_resource_sha256": sha, "_resource_url": url, "_resource_fetched_at": ANTIGA}
+    candidato = Candidate(source_id="stj", key="sintetico", title="Sintético", metadata=meta)
+    with sqlite3.connect(conector.db_path) as conn:
+        conn.execute("CREATE TABLE fts_stj(payload TEXT)")
+        conn.execute("INSERT INTO fts_stj VALUES (?)", (json.dumps(meta),))
+    with conector._ler_indice() as (conn, filtro):
+        indice = conn.execute(f"SELECT payload FROM fts_stj WHERE {filtro}").fetchall()
+    resposta = conector.fetch(candidato)
+    with sqlite3.connect(tmp_path / "verifica.sqlite3") as conn:
+        trigger = conn.execute(
+            "SELECT sql FROM sqlite_master WHERE name='capture_no_update'"
+        ).fetchone()[0]
+        conn.execute("DROP TRIGGER capture_no_update")
+        conn.execute(f"UPDATE capture SET {campo}=CAST({campo} AS TEXT) WHERE id=?", (cid,))
+        conn.execute(trigger)
+    controle = StjConnector(tmp_path / "stj.sqlite")
+    with controle._ler_indice() as (conn, filtro):
+        assert conn.execute(f"SELECT payload FROM fts_stj WHERE {filtro}").fetchall() == indice
+    assert len(indice) == 1
+    assert controle.fetch(candidato) == resposta
+    assert resposta.body == corpo

@@ -29,4 +29,11 @@ Complemento da decisão 0112, item 8. Numeração reservada ao supervisor.
 11. Todo acesso SQL à tabela `capture` em `freoa_verifica/`, fora de
     `store/migrations/`, consta de inventário testado com a classe do leitor.
 
+12. Em leitor que restringe, a presença de captura inelegível equivale à da mesma
+    captura marcada. A restrição cede apenas a recibo permitido (item 10). Quando
+    existe recibo permitido, a leitura é admitida como seria se todos os recibos
+    tivessem tipo válido. Em tabela `capture` que não tem as colunas do predicado
+    (esquema anterior às migrações), o leitor de contagem de cobertura não aplica
+    o predicado e não levanta exceção.
+
 A contagem de capturas inelegíveis em comando de saúde fica para a 1.4.1.
