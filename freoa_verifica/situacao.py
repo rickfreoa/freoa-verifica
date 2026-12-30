@@ -153,8 +153,8 @@ def ler_bcb(body: bytes | str) -> dict[str, Any]:
 
 
 _REVOGACAO = re.compile(
-    r"^\s*(?P<ato>(?:Resolu[cç][aã]o|Circular|Carta Circular|Instru[cç][aã]o Normativa)\s+(?:CMN|BCB)?\s*n[ºo°]\s*[\d.]+/\d{4})"
-    r"\s*[-,–]\s*revoga[cç][aã]o total(?:\s*,?\s*a partir de\s+(?P<d>\d{1,2})[ºo°]?/(?P<m>\d{1,2})/(?P<a>\d{4}))?\.?\s*$",
+    r"^\s*(?P<ato>(?:Resolu[cç][aã]o|Circular|Carta Circular|Instru[cç][aã]o Normativa)\s+(?:(?:CMN|BCB)\s*)?n[ºo°]\s*[\d.]+/\d{4})"
+    r"\s*[-,–]\s*revoga[cç][aã]o total(?:(?:\s*,)?\s*a partir de\s+(?P<d>\d{1,2})[ºo°]?/(?P<m>\d{1,2})/(?P<a>\d{4}))?\.?\s*$",
     re.I)
 
 

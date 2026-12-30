@@ -8,7 +8,6 @@ qualquer token proíbe; inconclusivo se algum é inconclusivo; permitido só se 
 from __future__ import annotations
 
 import math
-import re
 from dataclasses import dataclass, field
 from functools import lru_cache
 
@@ -123,18 +122,34 @@ def normalizar(dados: bytes) -> bytes:
 
 
 @lru_cache(maxsize=4096)
-def _compilar(padrao: str) -> tuple["re.Pattern[bytes]", int]:
-    """(expressão sobre octetos, especificidade em octetos do padrão normalizado, com `*` e `$` contados)."""
+def _compilar(padrao: str) -> tuple[tuple[bytes, ...], bool, int]:
+    """(trechos literais entre os curingas, ancorado no fim, especificidade em octetos do padrão normalizado, com `*` e
+    `$` contados)."""
     terminal = padrao.endswith("$")
-    partes = [normalizar(p.encode("utf-8")) for p in (padrao[:-1] if terminal else padrao).split("*")]
-    expr = b"^" + b".*".join(re.escape(p) for p in partes) + (b"$" if terminal else b"")
-    return re.compile(expr, re.S), sum(len(p) for p in partes) + len(partes) - 1 + (1 if terminal else 0)
+    partes = tuple(normalizar(p.encode("utf-8")) for p in (padrao[:-1] if terminal else padrao).split("*"))
+    return partes, terminal, sum(len(p) for p in partes) + len(partes) - 1 + (1 if terminal else 0)
 
 
 def _casa(padrao: str, caminho: bytes) -> int | None:
-    """Especificidade se o padrão alcança o caminho (já normalizado em octetos); senão None."""
-    expressao, tamanho = _compilar(padrao)
-    return tamanho if expressao.match(caminho) is not None else None
+    """Especificidade se o padrão alcança o caminho (já normalizado em octetos); senão None.
+
+    Sem expressão regular: o primeiro trecho é prefixo e cada trecho seguinte é buscado uma única vez, na primeira
+    posição depois do anterior (a mais à esquerda nunca perde um casamento), sem retrocesso entre curingas."""
+    (primeiro, *demais), terminal, tamanho = _compilar(padrao)
+    if not caminho.startswith(primeiro):
+        return None
+    fim = len(primeiro)
+    if not demais:
+        return tamanho if not terminal or fim == len(caminho) else None
+    ultimo = demais.pop() if terminal else b""
+    for trecho in demais:
+        inicio = caminho.find(trecho, fim)
+        if inicio < 0:
+            return None
+        fim = inicio + len(trecho)
+    if terminal and (len(caminho) - len(ultimo) < fim or not caminho.endswith(ultimo)):
+        return None
+    return tamanho
 
 
 def _grupos_do_token(grupos: list[Grupo], token: str) -> list[Grupo] | None:
@@ -149,6 +164,7 @@ def decidir(grupos: list[Grupo], caminho: str) -> Decisao:
     """`caminho` inclui a query, se houver. Nunca levanta: o inconclusivo é um estado da decisão."""
     por_token: dict[str, str] = {}
     aplicados: list[Grupo] = []
+    vistos: set[int] = set()  # identidade dos grupos já aplicados, sem percorrer a lista a cada um
     motivo = None
     octetos = normalizar(caminho.encode("utf-8"))
     for token in TOKENS:
@@ -157,7 +173,8 @@ def decidir(grupos: list[Grupo], caminho: str) -> Decisao:
             por_token[token], motivo = INCONCLUSIVO, motivo or "robots_sem_grupo_aplicavel"
             continue
         for g in escolhidos:
-            if not any(g is x for x in aplicados):
+            if id(g) not in vistos:
+                vistos.add(id(g))
                 aplicados.append(g)
         if any(g.invalido for g in escolhidos):
             por_token[token], motivo = INCONCLUSIVO, motivo or "robots_inconclusivo"

@@ -27,6 +27,21 @@ PORTAL = "https://www.camara.leg.br/legislacao"
 TIPOS = {"lei": "Lei Ordinária", "lei_complementar": "Lei Complementar"}
 
 
+# Um início por trecho entre `)`: o primeiro " - (" de cada um decide, porque os seguintes param no mesmo `)`;
+# o grupo atômico o fixa sem guardar retorno.
+_RELACAO = re.compile(r"(?:\A|\))(?>[^)]*? - \()([^)]+)\)\.\s*(.*)")
+
+
+# Os brancos antes do hífen são tomados só a partir do primeiro.
+_PUBLICACAO = re.compile(r"(Diário Oficial[^\n]*?)(?<!\s)\s*-\s*(\d{1,2})/(\d{1,2})/(\d{4}), Página\s+(\d+)\s*\(Publicação Original\)")
+
+
+def _publicacao(texto):
+    # Texto de uma linha só (`compacto`): a primeira ocorrência do veículo decide pelas seguintes.
+    inicio = texto.find("Diário Oficial")
+    return None if inicio < 0 else _PUBLICACAO.match(texto, inicio)
+
+
 def _erro(reason, resp=None):
     return Unavailable(reason, "resposta_inesperada", {} if resp is None else {
         "url": resp.final_url, "status": resp.status, "sha256": resp.sha256})
@@ -86,7 +101,7 @@ def inventario(resp: Response) -> dict:
         expected = {"atualizado": "Texto Atualizado", "original": "Publicação Original", "anexo": "Anexo"}
         if role in expected and expected[role] not in label:
             admitted, reason = False, "rotulo_incompativel"
-        relation = re.search(r" - \(([^)]+)\)\.\s*(.*)", label)
+        relation = _RELACAO.search(label)
         publication = None
         if role == "original":
             parent = a.getparent()
@@ -94,7 +109,7 @@ def inventario(resp: Response) -> dict:
                 if parent is None:
                     break
                 pubtext = compacto(parent)
-                pubmatch = re.search(r"(Diário Oficial[^\n]*?)\s*-\s*(\d{1,2})/(\d{1,2})/(\d{4}), Página\s+(\d+)\s*\(Publicação Original\)", pubtext)
+                pubmatch = _publicacao(pubtext)
                 if pubmatch:
                     from datetime import date
                     publication = {"data": date(int(pubmatch[4]), int(pubmatch[3]), int(pubmatch[2])).isoformat(),

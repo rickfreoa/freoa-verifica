@@ -29,7 +29,7 @@ from freoa_verifica.temporal import (
     today_sp,
 )
 from freoa_verifica.textcmp import ALGO_VERSION as TEXTCMP_VERSION
-from freoa_verifica.textcmp import compare
+from freoa_verifica.textcmp import compare, normalize
 from freoa_verifica.texto_resposta import ORIGEM_LEGADO, ORIGEM_PADRAO_FONTE
 from freoa_verifica.aliases import WorkKey
 from freoa_verifica.transport import Response
@@ -404,6 +404,10 @@ def _alternativas_caput(path: str) -> list[str]:
     return [".".join([parts[0], "caput", *resto]), path.replace(".caput", "")]
 
 
+# Inciso só no começo de linha; sem atravessar quebras antes dele, cada linha é examinada uma vez.
+_SUBDIVISAO = re.compile(r"§|Parágrafo único|^[^\S\n]*[IVXLCDM]+\s*[-–—]", re.I | re.M)
+
+
 def _find_provision(doc: ParsedDocument, path: str) -> Provision | None:
     prov = doc.provision(path)
     if prov:
@@ -413,7 +417,7 @@ def _find_provision(doc: ParsedDocument, path: str) -> Provision | None:
         article = path.removesuffix(".caput")
         candidate = doc.provision(article)
         if (candidate and not any(p.path.startswith(article + ".") for p in doc.provisions)
-                and not any(re.search(r"(?:§|Parágrafo único|(?:^|\n)\s*[IVXLCDM]+\s*[-–—])", r.text, re.I)
+                and not any(_SUBDIVISAO.search(r.text)
                             for r in candidate.redactions)):
             return candidate
     return None
@@ -519,11 +523,12 @@ def _search_text_in_work(
     doc: ParsedDocument, trecho: str, mode: str, exclude_path: str | None
 ) -> tuple[str, str] | None:
     """Se trecho casa em outro dispositivo, devolve (path, redacao_tag)."""
+    normalizado = normalize(trecho, mode)
     for prov in doc.provisions:
         if exclude_path and prov.path == exclude_path:
             continue
         for r in prov.redactions:
-            cmp = compare(trecho, r.text, mode, exact_only=True)
+            cmp = compare(trecho, r.text, mode, exact_only=True, trecho_normalizado=normalizado)
             if cmp.status == "match":
                 tag = "struck" if r.struck else "current"
                 return prov.path, tag
@@ -541,6 +546,7 @@ def _calcular_correspondencia_textual(
     if not is_historical or trecho is None or identity_status != "verified" or prov is None:
         return None
 
+    normalizado = normalize(trecho, modo)
     # Se há redação selecionada pelo temporal:
     red = _redaction_by_id(prov, temporal_res.redaction_id) if (temporal_res and temporal_res.redaction_id) else None
 
@@ -557,7 +563,7 @@ def _calcular_correspondencia_textual(
         for other in prov.redactions:
             if other is red:
                 continue
-            cmp_other = compare(trecho, other.text, modo, exact_only=True)
+            cmp_other = compare(trecho, other.text, modo, exact_only=True, trecho_normalizado=normalizado)
             if cmp_other.status == "match":
                 return {
                     "resultado": "coincide",
@@ -581,7 +587,7 @@ def _calcular_correspondencia_textual(
 
     # Sem redação selecionada: procurar coincidência exata em todas as redações
     for r in prov.redactions:
-        cmp_r = compare(trecho, r.text, modo, exact_only=True)
+        cmp_r = compare(trecho, r.text, modo, exact_only=True, trecho_normalizado=normalizado)
         if cmp_r.status == "match":
             return {
                 "resultado": "coincide",
@@ -1132,7 +1138,8 @@ def verificar(
                 [_ev_from_resolved(rw, path, red.text)],
             )
         else:
-            cmp = compare(trecho, red.text, comparison_mode)
+            normalizado = normalize(trecho, comparison_mode)
+            cmp = compare(trecho, red.text, comparison_mode, trecho_normalizado=normalizado)
             ev = _ev_from_resolved(
                 rw,
                 path,
@@ -1164,7 +1171,7 @@ def verificar(
                 for r2 in prov.redactions:
                     if r2 is red:
                         continue
-                    c2 = compare(trecho, r2.text, comparison_mode, exact_only=True)
+                    c2 = compare(trecho, r2.text, comparison_mode, exact_only=True, trecho_normalizado=normalizado)
                     if c2.status == "match":
                         other_hit = r2
                         break
@@ -1200,7 +1207,8 @@ def verificar(
                     if elsewhere:
                         outro = _find_provision(rw.document, elsewhere[0])
                         redacao_auxiliar = next(r for r in outro.redactions
-                            if compare(trecho, r.text, comparison_mode, exact_only=True).status == "match")
+                            if compare(trecho, r.text, comparison_mode, exact_only=True,
+                                       trecho_normalizado=normalizado).status == "match")
                         redacoes_auxiliares.append((elsewhere[0], redacao_auxiliar))
                         if is_historical:
                             text_dim = Dimension(
