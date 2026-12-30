@@ -825,11 +825,12 @@ class StjConnector(Connector):
                 except sqlite3.Error as exc:
                     raise Unavailable("stj_proveniencia_indisponivel") from exc
                 url_linha = "json_extract(fts_stj.payload,'$._resource_url')"
-                livre = (livre + " AND NOT EXISTS (SELECT 1 FROM h.capture c WHERE c.sha256=json_extract(fts_stj.payload,'$._resource_sha256') "  # noqa: S608
-                         "AND c.fetched_at=json_extract(fts_stj.payload,'$._resource_fetched_at') "
-                         f"AND {importlib.import_module('freoa_verifica.store.repo').recibo_tipo_valido_sql('c')} "
-                         "AND (fv_em_api(c.url) OR fv_em_api(c.final_url)) "
-                         "AND NOT EXISTS (SELECT 1 FROM h.capture p WHERE p.sha256=c.sha256 AND p.fetched_at=c.fetched_at "
+                livre = (livre + " AND NOT EXISTS (SELECT 1 FROM h.capture c WHERE CAST(c.sha256 AS TEXT)=json_extract(fts_stj.payload,'$._resource_sha256') "  # noqa: S608
+                         "AND CAST(c.fetched_at AS TEXT)=json_extract(fts_stj.payload,'$._resource_fetched_at') "
+                         "AND (CASE WHEN typeof(c.url)!='text' OR typeof(c.final_url) NOT IN ('text','null') "
+                         "OR typeof(c.sha256)!='text' OR typeof(c.fetched_at)!='text' THEN 1 "
+                         "ELSE fv_em_api(c.url) OR fv_em_api(c.final_url) END) "
+                         "AND NOT EXISTS (SELECT 1 FROM h.capture p WHERE p.sha256=CAST(c.sha256 AS TEXT) AND p.fetched_at=CAST(c.fetched_at AS TEXT) "
                          f"AND {importlib.import_module('freoa_verifica.store.repo').recibo_tipo_valido_sql('p')} "
                          "AND NOT (fv_em_api(p.url) OR fv_em_api(p.final_url)) "
                          f"AND (p.url={url_linha} OR p.final_url={url_linha})))")
@@ -852,16 +853,17 @@ class StjConnector(Connector):
             c = sqlite3.connect(banco.resolve().as_uri() + "?mode=ro", uri=True)
             try:
                 recibos = c.execute(
-                    "SELECT url, final_url FROM capture WHERE sha256=? AND fetched_at=? "  # noqa: S608 - predicado SQL interno
-                    f"AND {importlib.import_module('freoa_verifica.store.repo').recibo_tipo_valido_sql()}",
+                    "SELECT url, final_url, "  # noqa: S608 - predicado SQL interno
+                    f"{importlib.import_module('freoa_verifica.store.repo').recibo_tipo_valido_sql()} AS elegivel "
+                    "FROM capture WHERE CAST(sha256 AS TEXT)=? AND CAST(fetched_at AS TEXT)=?",
                     (sha, quando),
                 ).fetchall()
             finally:
                 c.close()
         except sqlite3.Error as exc:
             raise Unavailable("stj_proveniencia_indisponivel") from exc
-        marcado = lambda r: _em_api_migracao(r[0]) or _em_api_migracao(r[1])  # noqa: E731
-        if any(marcado(r) for r in recibos) and not any(not marcado(r) and url in (r[0], r[1]) for r in recibos):
+        marcado = lambda r: not r[2] or _em_api_migracao(r[0]) or _em_api_migracao(r[1])  # noqa: E731
+        if any(marcado(r) for r in recibos) and not any(r[2] and not marcado(r) and url in (r[0], r[1]) for r in recibos):
             raise Unavailable(ROBOTS_VETA_API)
 
     def _visivel(self, info: dict[str, Any]) -> bool:

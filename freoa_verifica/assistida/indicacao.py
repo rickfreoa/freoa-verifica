@@ -143,19 +143,23 @@ def cobertura(conn, fonte):
             "assistido": {"habilitado": fonte in PERFIS, "capturas": None},
         }
     n = conn.execute(
-        "SELECT COUNT(*) FROM capture WHERE source_id=? AND modalidade_acesso='sessao_assistida'",
+        "SELECT COUNT(*) FROM capture WHERE source_id=? AND modalidade_acesso='sessao_assistida' "  # noqa: S608
+        f"AND {__import__('freoa_verifica.store.repo', fromlist=['recibo_tipo_valido_sql']).recibo_tipo_valido_sql()}",
         (fonte,),
     ).fetchone()[0]
     automaticas = conn.execute(
-        "SELECT COUNT(*) FROM capture WHERE source_id=? AND modalidade_acesso='automatico'",
+        "SELECT COUNT(*) FROM capture WHERE source_id=? AND modalidade_acesso='automatico' "  # noqa: S608
+        f"AND {__import__('freoa_verifica.store.repo', fromlist=['recibo_tipo_valido_sql']).recibo_tipo_valido_sql()}",
         (fonte,),
     ).fetchone()[0]
     desconhecidas = conn.execute(
-        "SELECT COUNT(*) FROM capture WHERE source_id=? AND modalidade_acesso IS NULL",
+        "SELECT COUNT(*) FROM capture WHERE source_id=? AND modalidade_acesso IS NULL "  # noqa: S608
+        f"AND {__import__('freoa_verifica.store.repo', fromlist=['recibo_tipo_valido_sql']).recibo_tipo_valido_sql()}",
         (fonte,),
     ).fetchone()[0]
     navegador = conn.execute(
-        "SELECT COUNT(*) FROM capture WHERE source_id=? AND modalidade_acesso='navegador_automatizado'",
+        "SELECT COUNT(*) FROM capture WHERE source_id=? AND modalidade_acesso='navegador_automatizado' "  # noqa: S608
+        f"AND {__import__('freoa_verifica.store.repo', fromlist=['recibo_tipo_valido_sql']).recibo_tipo_valido_sql()}",
         (fonte,),
     ).fetchone()[0]
     return {

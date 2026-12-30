@@ -83,7 +83,8 @@ def carregar(conn: sqlite3.Connection | None, rw: Any, home: Any = None) -> Work
     if conn is None:
         return None
     row = conn.execute(
-        "SELECT s.*, c.url AS url FROM work_status s LEFT JOIN capture c ON c.id=s.captura_id "
+        "SELECT s.*, c.url AS url FROM work_status s LEFT JOIN capture c ON c.id=s.captura_id "  # noqa: S608
+        f"AND {repo.recibo_tipo_valido_sql('c')} "
         "WHERE s.work_id=?", (rw.work_id,)).fetchone()
     if row is not None:
         ws = WorkStatus(row["work_id"], row["situacao"], row["texto_oficial"], row["ato_revogador"],

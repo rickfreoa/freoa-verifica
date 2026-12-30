@@ -189,7 +189,8 @@ def _parser_versions(conn: sqlite3.Connection) -> dict[str, str]:
 
 
 def _ref_vetada(url, final_url) -> bool:
-    return bool(_em_api(url) or _em_api(final_url))
+    return (not isinstance(url, str) or (final_url is not None and not isinstance(final_url, str))
+            or bool(_em_api(url) or _em_api(final_url)))
 
 
 def _sem_recibo_vetado(conn: sqlite3.Connection, mapa: dict[str, str]) -> dict[str, str] | None:
@@ -198,7 +199,7 @@ def _sem_recibo_vetado(conn: sqlite3.Connection, mapa: dict[str, str]) -> dict[s
     decidir, devolve `None` (o chamador omite o mapa inteiro)."""
     try:
         vetados = {str(r[0]) for r in conn.execute("SELECT id, url, final_url FROM capture").fetchall()
-                   if _em_api(r[1]) or _em_api(r[2])}
+                   if _ref_vetada(r[1], r[2])}
     except sqlite3.Error:
         return None
     return {k: v for k, v in mapa.items() if k not in vetados}

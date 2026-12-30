@@ -1493,8 +1493,10 @@ class Verifica:
     def reparar_identidades(self) -> list[dict]:
         repairs = []
         with self.conn:
-            self.conn.execute("UPDATE decision SET class='Acordao' WHERE court='TCU' AND class IS NULL AND EXISTS (SELECT 1 FROM decision_document dd JOIN capture c ON c.id=dd.capture_id WHERE dd.decision_id=decision.id AND c.source_id='tcu')")
-            self.conn.execute("UPDATE decision_document SET kind='ementa',nivel_prova='ementa_capturada' WHERE capture_id IN (SELECT id FROM capture WHERE source_id='tcu' AND mime='application/json') AND sha256 IS NOT NULL AND text IS NOT NULL")
+            self.conn.execute("UPDATE decision SET class='Acordao' WHERE court='TCU' AND class IS NULL AND EXISTS (SELECT 1 FROM decision_document dd JOIN capture c ON c.id=dd.capture_id WHERE dd.decision_id=decision.id AND c.source_id='tcu' "  # noqa: S608
+                              f"AND {repo.recibo_tipo_valido_sql('c')})")
+            self.conn.execute("UPDATE decision_document SET kind='ementa',nivel_prova='ementa_capturada' WHERE capture_id IN (SELECT id FROM capture WHERE source_id='tcu' AND mime='application/json' "  # noqa: S608
+                              f"AND {repo.recibo_tipo_valido_sql()}) AND sha256 IS NOT NULL AND text IS NOT NULL")
             self.conn.execute("UPDATE decision SET nivel_prova='ementa_capturada' WHERE court='TCU' AND EXISTS (SELECT 1 FROM decision_document dd WHERE dd.decision_id=decision.id AND dd.nivel_prova='ementa_capturada')")
         for row in self._identity_rows():
             key = WorkKey(row['authority'],row['kind'],row['number'],row['year'])
@@ -1706,8 +1708,9 @@ class Verifica:
                "WHERE (w.label=? OR w.number=?) AND p.path=? AND r.text=?")
         params: list = [row["work_label"], row["work_label"], row["path"], row["text"]]
         if fonte:
-            sql += (" AND EXISTS (SELECT 1 FROM occurrence o JOIN extract e ON e.id=o.extract_id "
-                    "JOIN capture c ON c.id=e.capture_id WHERE o.redaction_id=r.id AND c.source_id=?)")
+            sql += (" AND EXISTS (SELECT 1 FROM occurrence o JOIN extract e ON e.id=o.extract_id "  # noqa: S608
+                    "JOIN capture c ON c.id=e.capture_id WHERE o.redaction_id=r.id AND c.source_id=? "
+                    f"AND {repo.recibo_tipo_valido_sql('c')})")
             params.append(fonte)
         return self.conn.execute(sql + " ORDER BY w.id", params).fetchall()
 
@@ -3070,8 +3073,9 @@ class Verifica:
         # (authority sem prefixo `invalidated:`, garantido pela consulta acima) e documento não quarentenado.
         fonte = "cvm_normas" if w.authority == "cvm" else "bcb"
         if not self.conn.execute(
-                "SELECT 1 FROM work wk JOIN parsed_document pd ON pd.work_id=wk.id JOIN capture c ON c.id=pd.capture_id "
-                "WHERE wk.authority=? AND wk.kind=? AND wk.number=? AND c.source_id=? AND pd.quarantined=0 LIMIT 1",
+                "SELECT 1 FROM work wk JOIN parsed_document pd ON pd.work_id=wk.id JOIN capture c ON c.id=pd.capture_id "  # noqa: S608
+                "WHERE wk.authority=? AND wk.kind=? AND wk.number=? AND c.source_id=? AND pd.quarantined=0 "
+                f"AND {repo.recibo_tipo_valido_sql('c')} LIMIT 1",
                 (w.authority, w.kind, w.number, fonte)).fetchone():
             return False
         cite.work = WorkKey(w.authority, w.kind, w.number, int(rows[0][0]))
@@ -3626,7 +3630,8 @@ class Verifica:
         """C6: evidência de decisão/processo pelo construtor único, com a procedência persistida da captura."""
         if not isinstance(ev, dict) or not ev.get("capture_id"):
             return ev
-        cap = self.conn.execute("SELECT source_id, procedencia FROM capture WHERE id=?", (ev["capture_id"],)).fetchone()
+        cap = self.conn.execute(f"SELECT source_id, procedencia FROM capture WHERE id=? AND {repo.recibo_tipo_valido_sql()}",  # noqa: S608
+                                (ev["capture_id"],)).fetchone()
         planalto = bool(cap and cap["source_id"] == "planalto")
         ev.update(campos_evidencia(
             ev["capture_id"], ev.get("sha256"), ev.get("url"), ev.get("fetched_at"),
@@ -3741,7 +3746,8 @@ class Verifica:
         out = []
         for r in rows:
             doc = self.conn.execute(
-                "SELECT c.url FROM decision_document dd JOIN capture c ON c.id=dd.capture_id WHERE dd.decision_id=? "
+                "SELECT c.url FROM decision_document dd JOIN capture c ON c.id=dd.capture_id WHERE dd.decision_id=? "  # noqa: S608
+                f"AND {repo.recibo_tipo_valido_sql('c')} "
                 "ORDER BY dd.created_at DESC LIMIT 1", (r["id"],)).fetchone()
             out.append({"official_id": r["official_id"], "url": doc["url"] if doc else None,
                         "classe": r["class"], "orgao": r["organ"], "data_julgamento": r["judgment_date"]})
@@ -4553,7 +4559,7 @@ class Verifica:
                     proprios = [e.get("capture_id") if isinstance(e, dict) else None for e in evid]
                     try:
                         if not all(isinstance(c, str) and c and self.conn.execute(
-                                "SELECT 1 FROM capture WHERE id=?", (c,)).fetchone() for c in proprios):
+                                f"SELECT 1 FROM capture WHERE id=? AND {repo.recibo_tipo_valido_sql()}", (c,)).fetchone() for c in proprios):  # noqa: S608
                             sem_prova = True
                     except (sqlite3.Error, ValueError, TypeError, UnicodeError):
                         sem_prova = True
@@ -4627,8 +4633,9 @@ class Verifica:
             if codec is None:
                 return None
             cursor = self.conn.execute(  # UM cursor; BLOB evita que o driver estoure ao ler texto inválido de uma linha
-                "SELECT CAST(id AS BLOB), CAST(sha256 AS BLOB), CAST(url AS BLOB), CAST(final_url AS BLOB) FROM capture "
-                "WHERE typeof(id)='text' AND typeof(sha256)='text' AND typeof(url)='text' AND typeof(final_url) IN ('text','null')")
+                "SELECT CAST(id AS BLOB), CAST(sha256 AS BLOB), CAST(url AS BLOB), CAST(final_url AS BLOB) FROM capture "  # noqa: S608
+                "WHERE typeof(id)='text' AND typeof(sha256)='text' AND typeof(url)='text' AND typeof(final_url) IN ('text','null') "
+                f"AND {repo.recibo_tipo_valido_sql()}")
             for bruto in cursor:
                 try:
                     c = {"id": bruto[0].decode(codec), "sha256": bruto[1].decode(codec), "url": bruto[2].decode(codec),
@@ -4697,7 +4704,8 @@ class Verifica:
 
     def _url_do_recibo(self, capture_id: str, resposta) -> str | None:
         """URL da evidência = `final_url` do recibo persistido da captura de fato usada, não a da resposta corrente."""
-        row = self.conn.execute("SELECT final_url, url FROM capture WHERE id=?", (capture_id,)).fetchone()
+        row = self.conn.execute(f"SELECT final_url, url FROM capture WHERE id=? AND {repo.recibo_tipo_valido_sql()}",  # noqa: S608
+                                (capture_id,)).fetchone()
         if row is None:
             return resposta.final_url
         return row["final_url"] or row["url"]

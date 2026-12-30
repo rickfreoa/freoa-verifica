@@ -18,5 +18,15 @@ Complemento da decisão 0112, item 8. Numeração reservada ao supervisor.
 7. A exportação exige recibos de tipo válido, assim como a instalação. Se essa
    condição não for satisfeita, retorna `snapshot_recibo_tipo_invalido` antes de
    criar o destino. A origem permanece intacta.
+8. Direção do leitor: quem seleciona, ordena, data, conta para cobertura ou emite
+   campo do recibo considera só captura elegível. Quem restringe (conferência de
+   proveniência, marca de caminho vetado, unicidade de julgado ou exclusão de
+   manifesto) considera todas as capturas. Captura inelegível nunca retira restrição.
+9. Em leitor que restringe, campo necessário à conferência fora do tipo conta
+   como restrição presente ou produz `unavailable`. Nunca conta como recibo
+   permitido nem levanta exceção não tratada.
+10. Recibo permitido, que afasta uma restrição, é somente o elegível.
+11. Todo acesso SQL à tabela `capture` em `freoa_verifica/`, fora de
+    `store/migrations/`, consta de inventário testado com a classe do leitor.
 
 A contagem de capturas inelegíveis em comando de saúde fica para a 1.4.1.
