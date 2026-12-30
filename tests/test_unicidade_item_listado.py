@@ -963,3 +963,166 @@ def test_mesclagem_abre_listagem_do_pacote(svc, monkeypatch, tmp_path, tribunal)
         assert pendente and atual > anterior
         assert not any(k.startswith("fecho_") for k, v in _linhas_listagem(destino.conn))
         assert destino.conn.execute("SELECT count(*) FROM decision").fetchone()[0] == 1
+
+
+
+def _costura_visao(monkeypatch, momento, acao):
+    from freoa_verifica import snapshot
+
+    conectar = snapshot.connect
+    definir = snapshot.derivados.definir
+    restaurar = snapshot._restore_stj_ementas
+
+    class ConexaoExportada:
+        def __init__(self, conn):
+            self.conn = conn
+            self.commits = 0
+
+        def __getattr__(self, nome):
+            return getattr(self.conn, nome)
+
+        def commit(self):
+            self.conn.commit()
+            self.commits += 1
+            if momento == "registro" and self.commits == 1:
+                acao()
+
+        def executemany(self, sql, parametros):
+            if momento == "erro" and sql.startswith("INSERT OR IGNORE INTO decision("):
+                acao()
+                raise sqlite3.OperationalError("copia_interrompida")
+            return self.conn.executemany(sql, parametros)
+
+    def definir_versao(conn, versao):
+        definir(conn, versao)
+        if momento == "versao" and isinstance(conn, ConexaoExportada):
+            acao()
+
+    def restaurar_tabelas(conn, home):
+        if momento == "tabelas":
+            acao()
+        return restaurar(conn, home)
+
+    monkeypatch.setattr(snapshot, "connect", lambda *a, **kw: ConexaoExportada(conectar(*a, **kw)))
+    monkeypatch.setattr(snapshot.derivados, "definir", definir_versao)
+    monkeypatch.setattr(snapshot, "_restore_stj_ementas", restaurar_tabelas)
+
+
+@pytest.mark.parametrize("tribunal", TRES)
+@pytest.mark.parametrize("formato", ["diretorio", "tar"])
+@pytest.mark.parametrize("momento", ["versao", "registro", "tabelas"])
+@pytest.mark.parametrize("limite", [False, True], ids=["padrao", "limite"])
+def test_snapshot_le_origem_numa_so_visao(svc, monkeypatch, tmp_path, tribunal, formato, momento, limite):
+    from freoa_verifica import snapshot
+
+    com_data, sem_data = _par(tribunal)
+    key = extract(com_data)[0].decision
+    assert _identidade(svc, monkeypatch, _um(tribunal), sem_data)["status"] == "verified"
+    limite_original = snapshot.BLOB_SIZE_LIMIT
+    if limite:
+        tamanho = svc.conn.execute("SELECT sum(size) FROM capture").fetchone()[0]
+        monkeypatch.setattr(snapshot, "BLOB_SIZE_LIMIT", tamanho)
+    controle = tmp_path / "controle"
+    assert svc.snapshot_export(controle)["status"] == "ok"
+    respostas = []
+    with Verifica(tmp_path / "controle_home") as destino:
+        assert destino.snapshot_install(controle, aceitar_nao_vinculado=True)["status"] == "ok"
+        with monkeypatch.context() as m:
+            m.setenv("FV_OFFLINE", "1")
+            for citacao in (com_data, sem_data):
+                ident = _identidade(destino, m, _um(tribunal), citacao)
+                respostas.append((ident["status"], ident["reason_code"]))
+    pacote = tmp_path / ("pacote.tar.gz" if formato == "tar" else "pacote")
+    vistos = []
+    comandos = []
+    svc.conn.set_trace_callback(comandos.append)
+    with Verifica(svc.home) as escritor:
+        escritor.conn.execute("PRAGMA busy_timeout=0")
+
+        def escrever():
+            vistos.append(svc.conn.in_transaction)
+            if tribunal == "tcu":
+                _identidade(escritor, monkeypatch, _dois(tribunal), com_data.replace("01/01", "02/01"))
+            assert _identidade(escritor, monkeypatch, _parcial(tribunal),
+                               com_data.replace("01/01", "02/01"))["status"] != "verified"
+            assert escritor.conn.execute("SELECT count(*) FROM decision").fetchone()[0] == 2
+            assert escritor._estado_listagem(key)[1]
+
+        with monkeypatch.context() as m:
+            _costura_visao(m, momento, escrever)
+            assert svc.snapshot_export(pacote)["status"] == "ok"
+        assert len(vistos) == 1
+        assert not svc.conn.in_transaction
+        escritor.conn.execute("INSERT INTO meta(key,value) VALUES ('visao_teste','ok')")
+        escritor.conn.commit()
+    assert svc.conn.execute("SELECT count(*) FROM decision").fetchone()[0] == 2
+    assert svc._estado_listagem(key)[1]
+    if formato == "diretorio":
+        with closing(sqlite3.connect(pacote / "verifica.sqlite3")) as banco:
+            assert banco.execute("SELECT count(*) FROM decision").fetchone()[0] == 1
+            assert _linhas_listagem(banco) == []
+    with Verifica(tmp_path / "destino") as destino:
+        assert destino.snapshot_install(pacote, aceitar_nao_vinculado=True)["status"] == "ok"
+        assert destino.conn.execute("SELECT count(*) FROM decision").fetchone()[0] == 1
+        assert _linhas_listagem(destino.conn) == []
+        with monkeypatch.context() as m:
+            m.setenv("FV_OFFLINE", "1")
+            for citacao, esperado in zip((com_data, sem_data), respostas, strict=True):
+                ident = _identidade(destino, m, _dois(tribunal), citacao)
+                assert (ident["status"], ident["reason_code"]) == esperado
+                assert ident["reason_code"] != "PROCESSO_CONFIRMADO_MAIS_DE_UM_REGISTRO"
+    assert "BEGIN" in comandos
+    svc.conn.set_trace_callback(None)
+    assert vistos == [True]
+    monkeypatch.setattr(snapshot, "BLOB_SIZE_LIMIT", limite_original)
+    seguinte = tmp_path / "seguinte"
+    assert svc.snapshot_export(seguinte)["status"] == "ok"
+    assert not svc.conn.in_transaction
+    with closing(sqlite3.connect(seguinte / "verifica.sqlite3")) as banco:
+        assert banco.execute("SELECT count(*) FROM decision").fetchone()[0] == 2
+        assert len(_linhas_listagem(banco)) == 1
+    with Verifica(tmp_path / "seguinte_home") as destino:
+        assert destino.snapshot_install(seguinte, aceitar_nao_vinculado=True)["status"] == "ok"
+        monkeypatch.setenv("FV_OFFLINE", "1")
+        for citacao in (com_data, sem_data):
+            _recusa(_identidade(destino, monkeypatch, _dois(tribunal), citacao))
+
+
+@pytest.mark.parametrize("tribunal", TRES)
+@pytest.mark.parametrize("erro", [False, True], ids=["concluida", "interrompida"])
+def test_snapshot_encerra_sua_visao(svc, monkeypatch, tmp_path, tribunal, erro):
+    assert _identidade(svc, monkeypatch, _um(tribunal), _par(tribunal)[1])["status"] == "verified"
+    vistos = []
+    with monkeypatch.context() as m:
+        _costura_visao(m, "erro" if erro else "registro", lambda: vistos.append(svc.conn.in_transaction))
+        if erro:
+            with pytest.raises(sqlite3.OperationalError, match="copia_interrompida"):
+                svc.snapshot_export(tmp_path / "pacote")
+        else:
+            assert svc.snapshot_export(tmp_path / "pacote")["status"] == "ok"
+    assert not svc.conn.in_transaction
+    assert vistos == [True]
+    with Verifica(svc.home) as escritor:
+        escritor.conn.execute("PRAGMA busy_timeout=0")
+        escritor.conn.execute("INSERT INTO meta(key,value) VALUES ('visao_teste','ok')")
+        escritor.conn.commit()
+
+    from freoa_verifica import snapshot
+
+    comandos = []
+    svc.conn.execute("BEGIN")
+    svc.conn.execute("SELECT count(*) FROM decision").fetchone()
+    svc.conn.set_trace_callback(comandos.append)
+    try:
+        with monkeypatch.context() as m:
+            _costura_visao(m, "erro" if erro else "registro", lambda: None)
+            if erro:
+                with pytest.raises(sqlite3.OperationalError, match="copia_interrompida"):
+                    snapshot.export_snapshot(svc.conn, svc.home, tmp_path / "em_curso")
+            else:
+                assert snapshot.export_snapshot(svc.conn, svc.home, tmp_path / "em_curso")["status"] == "ok"
+        assert svc.conn.in_transaction
+        assert not any(sql in ("BEGIN", "COMMIT", "ROLLBACK") for sql in comandos)
+    finally:
+        svc.conn.set_trace_callback(None)
+        svc.conn.rollback()

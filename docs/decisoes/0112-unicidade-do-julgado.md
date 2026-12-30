@@ -95,6 +95,9 @@ com abertura no pacote recebe uma listagem nova, com o número seguinte ao últi
 aberta no destino continua aberta, qualquer que seja o pacote. A confirmação pelo acervo, com ou sem data, offline ou
 online, por prova anterior ou por registro único, espera a consulta normal à fonte, a leitura e a gravação de todos
 os listados. O recorte oficial (`construir_banco_recorte` e `snapshot_recorte.py`) permanece inalterado.
+Na exportação integral, o registro das listagens abertas e todas as tabelas de `SNAPSHOT_TABLE_COLUMNS` são lidos
+da origem numa mesma visão do SQLite, correspondente a um único instante gravado, de modo que a escrita de outra
+conexão durante a exportação entra inteira ou não entra.
 
 No STJ, um espelho visível e um oculto por veto mantêm `unknown`/`UNICIDADE_NAO_DEMONSTRADA`, inclusive na citação
 datada. É recusa deliberada em excesso, a rever na 1.4.1.
