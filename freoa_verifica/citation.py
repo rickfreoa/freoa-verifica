@@ -6,6 +6,7 @@ import re
 import unicodedata
 from bisect import bisect_left, bisect_right
 from dataclasses import dataclass, field, replace
+from functools import cache
 from heapq import merge
 
 from freoa_verifica.aliases import (
@@ -118,10 +119,11 @@ _ART_NUM = r"\d+(?:\.\d{3})?(?:-[A-Za-z])?[ºªo°]?(?!\w|\.\w|[-/]\w)"
 _ART_TOKEN = rf"(?:arts?\.?|artigos?)\s*{_ART_NUM}(?:\s*(?:,|e)\s*{_ART_NUM})*"
 _PAR_TOKEN = r"(?:§|par[aá]grafo)\s*(?:[uú]nico|\d+[ºªo°]?(?:-[A-Za-z])?)"
 _INC_TOKEN = r"(?:(?:inciso|inc\.)\s+)?[IVXLCDM]+(?:-[A-Za-z])?\b"
-_ALI_TOKEN = r"(?:(?:al[ií]nea|al\.)\s+[\"'“‘(]?[a-z](?!\w)[\"'”’)]?|[\"'“‘(][a-z][\"'”’)]|[a-z](?!\w)(?=\s*(?:,|do\b|da\b|$)))"
+_ALINEA_SOLTA = r"[a-z](?!\w)(?=\s*(?:,|do\b|da\b|$))"
+_ALI_TOKEN = r"(?:(?:al[ií]nea|al\.)\s+[\"'“‘(]?[a-z](?!\w)[\"'”’)]?|[\"'“‘(][a-z][\"'”’)]|" + _ALINEA_SOLTA + ")"
 _ITEM_TOKEN = r"item\s+\d+[ºªo°]?(?!\w|\.\d)"
-_DEVICE_ATOM = rf"(?<!\w)(?:{_ART_TOKEN}|{_PAR_TOKEN}|{_ITEM_TOKEN}|caput\b|{_ALI_TOKEN}|{_INC_TOKEN})(?!\w|\.\w|[-/]\w)"
-_DEVICE_CORE = (rf"(?:(?:anexo)\s+(?:[IVXLCDM]+|\d+|[A-Z])\b\s*,?\s*)?"
+_DEVICE_ATOM = rf"(?<!\w)(?:{_ART_TOKEN}|{_PAR_TOKEN}|{_ITEM_TOKEN}|caput\b|{_ALI_TOKEN}|(?!{_ALINEA_SOLTA}){_INC_TOKEN})(?!\w|\.\w|[-/]\w)"
+_DEVICE_CORE = (rf"(?:(?:anexo)\s+(?:[IVXLCDM]+|\d+|[A-Z])\b\s*(?:,\s*)?)?"
                 rf"{_DEVICE_ATOM}(?:\s*(?:,\s*(?:(?:do|da|dos|das)\s+)?|(?:do|da|dos|das|e)\s+){_DEVICE_ATOM})*"
                 rf"(?:\s+do\s+(?:anexo\s+(?:[IVXLCDM]+|\d+|[A-Z])|cap[ií]tulo\s+(?:[IVXLCDM]+|\d+))\b)?")
 _DEVICE_RE = re.compile(_DEVICE_CORE, re.I)
@@ -135,7 +137,7 @@ _POST_ATOM = (
     rf"|caput\b|(?:(?:inciso|inc\.)\s+)?{_POST_ROMAN}|{_POST_ALINEA})(?!\w|\.\w|[-/]\w)"
 )
 _POST_DEVICE_RE = re.compile(
-    rf"[^\S\r\n]*[,–—][^\S\r\n]*(?:\r?\n(?![^\S\n]*\r?\n))?[^\S\r\n]*"
+    rf"[^\S\r\n]*[,–—][^\S\r\n]*(?:\r?\n(?![^\S\n]*\r?\n)[^\S\r\n]*)?"
     rf"({_POST_ATOM}(?:\s*(?:,\s*|\be\s+){_POST_ATOM})*"
     rf"(?:\s+do\s+(?:anexo\s+(?:[IVXLCDM]+|\d+|[A-Z])|cap[ií]tulo\s+(?:[IVXLCDM]+|\d+)|caput)\b)?)", re.I,
 )
@@ -154,11 +156,12 @@ _POST_DETERMINER = r"(?:o|os|a|as|um|uns|uma|umas|seu|seus|sua|suas|ess[ea]s?|es
 _PROBABLE_POST = re.compile(
     rf"(?:\bcuj[oa]s?\b|[:;\n]|\bnotadamente\b|\bespecialmente\b|"
     rf"\bem\s+especial\b|\bno\b|\bem\s+seu\b|\A\s*(?:lemos|consultamos|examinamos)\b|"
-    rf":\s*\r?\n[ \t]*[-•]|\A\s*,?\s*{_POST_DETERMINER})\s*"
+    rf":\s*\r?\n[ \t]*[-•]|\A\s*(?:,\s*)?{_POST_DETERMINER})\s*"
     rf"(?:{_POST_DETERMINER}\s+)*"
     rf"((?:{_ART_TOKEN}|{_PAR_TOKEN}|{_ITEM_TOKEN})"
     rf"(?:\s*(?:,\s*|\be\s+){_POST_ATOM})*"
-    rf"(?:\s+do\s+(?:anexo\s+(?:[IVXLCDM]+|\d+|[A-Z])|cap[ií]tulo\s+(?:[IVXLCDM]+|\d+)|caput)\b)?)",
+    rf"(?:\s+do\s+(?:anexo\s+(?:[IVXLCDM]+|\d+|[A-Z])|cap[ií]tulo\s+(?:[IVXLCDM]+|\d+)|caput)\b)?)"
+    rf"|\n\s*(?:{_POST_DETERMINER}\s+)*",
     re.I,
 )
 _PROBABLE_OWNER = re.compile(
@@ -440,16 +443,17 @@ _QUALIFICADOR_CONSTITUICAO = (
 _CONSTITUICAO = (
     r"\b(?:Constitui[cç][aã]o"
     + _QUALIFICADOR_CONSTITUICAO
-    + r"(?:\s*,?\s*\(?\s*de\s+(?:\d{1,2}[ºo°]?\s+de\s+[A-Za-zçÇ]+\s+de\s+)?(\d{4}|\d{2})\)?)?"
+    + r"(?:\s*(?:,\s*)?(?:\(\s*)?de\s+(?:\d{1,2}[ºo°]?\s+de\s+[A-Za-zçÇ]+\s+de\s+)?(\d{4}|\d{2})\)?)?"
     r"|(?:CF|CRFB|CR)\s*/\s*(\d{4}|\d{2})"
     r"|(?:CF|CRFB|CR)\s+de\s+(\d{4}|\d{2}))(?!\w)"
 )
+# Os lookbehinds pressupõem busca a partir da posição 0: não usar com `pos`.
 _CONSTITUICAO_NAO_FEDERAL = re.compile(
-    r"(?:\s+(?:do\s+Estado\b|dos?\s+Estados?\s+(?!Unidos)|Estadual\b|Municipal\b|Distrital\b|do\s+Distrito\s+Federal\b)"
-    r"|\s+(?:Paulista|Mineira|Fluminense|Ga[uú]cha|Baiana|Catarinense|Paranaense|Pernambucana|Cearense|Goiana|Capixaba"
+    r"(?:(?<!\s)\s+(?:do\s+Estado\b|dos?\s+Estados?\s+(?!Unidos)|Estadual\b|Municipal\b|Distrital\b|do\s+Distrito\s+Federal\b)"
+    r"|(?<!\s)\s+(?:Paulista|Mineira|Fluminense|Ga[uú]cha|Baiana|Catarinense|Paranaense|Pernambucana|Cearense|Goiana|Capixaba"
     r"|Paraibana|Potiguar|Alagoana|Sergipana|Maranhense|Piauiense|Paraense|Amazonense|Acreana|Rondoniense|Roraimense"
     r"|Amapaense|Tocantinense|Sul-Mato-Grossense|Mato-Grossense)\b"
-    r"|(?:[A-Za-zÀ-ÿ]+(?:-[A-Za-zÀ-ÿ]+)*ense)\b)",
+    r"|(?<![A-Za-zÀ-ÿ])(?<![A-Za-zÀ-ÿ]-)(?:[A-Za-zÀ-ÿ]+(?:-[A-Za-zÀ-ÿ]+)*ense)\b)",
     re.I,
 )
 _CONSTITUICAO_GENTILICO = re.compile(
@@ -495,7 +499,7 @@ _COMPLEMENTO_DE_DISPOSITIVO = re.compile(
     r"|(?i:ou)\b|\(\s*(?i:ou)\b"
     r")"
 )
-_COMPLEMENTO_CAPUT = re.compile(r"\s*,?\s*caput\b", re.I)
+_COMPLEMENTO_CAPUT = re.compile(r"\s*(?:,\s*)?caput\b", re.I)
 
 # Data de promulgação de cada Constituição (a de 1969 é a EC n. 1). Data declarada diferente não é exata (achado 3).
 _PROMULGACAO_CONSTITUICAO = {1824: (25, 3), 1891: (24, 2), 1934: (16, 7), 1937: (10, 11), 1946: (18, 9),
@@ -518,7 +522,8 @@ def _data_divergente_da_promulgacao(raw: str, ano: int) -> bool:
         return False
     mes = _MESES.get(m.group(2).lower())
     return (int(m.group(1)), mes) != _PROMULGACAO_CONSTITUICAO[ano]
-_COORDENACAO_ORACAO = re.compile(r"(?:^|\s+)e\s+", re.I)
+# O lookbehind pressupõe busca a partir da posição 0: não usar com `pos`.
+_COORDENACAO_ORACAO = re.compile(r"(?:^|(?<!\s)\s+)e\s+", re.I)
 
 # O caminho emitido tem de ser um dispositivo que o texto escreveu. Dois casos em que não é, e a citação saía `exata`:
 # citação composta ("art. 4º e art. 8º, § 2º da Lei X" saía `art4.par2`, que ninguém citou; "art. 4º e art. 8º da
@@ -626,35 +631,35 @@ def _compile_work_patterns() -> None:
         # Lei Complementar / LC
         (
             rf"\b(?:Lei\s+Complementar|LC)\s*(?:n\.?[º°o]?\.?\s*)?{_NUM}"
-            rf"(?:\s*/\s*{_YEAR}|\s*,?\s*de\s+\d{{1,2}}\s+de\s+\w+\s+de\s+{_YEAR}|\s*,?\s*de\s+\d{{1,2}}/\d{{1,2}}/{_YEAR}|\s*,?\s*de\s+{_YEAR})?",
+            rf"(?:\s*/\s*{_YEAR}|\s*(?:,\s*)?de\s+\d{{1,2}}\s+de\s+\w+\s+de\s+{_YEAR}|\s*(?:,\s*)?de\s+\d{{1,2}}/\d{{1,2}}/{_YEAR}|\s*(?:,\s*)?de\s+{_YEAR})?",
             "federal",
             "lei_complementar",
         ),
         # Decreto-Lei
         (
             rf"\bDecreto-Lei\s*(?:n\.?[º°o]?\.?\s*)?{_NUM}"
-            rf"(?:\s*/\s*{_YEAR}|\s*,?\s*de\s+\d{{1,2}}\s+de\s+\w+\s+de\s+{_YEAR}|\s*,?\s*de\s+\d{{1,2}}/\d{{1,2}}/{_YEAR}|\s*,?\s*de\s+{_YEAR})?",
+            rf"(?:\s*/\s*{_YEAR}|\s*(?:,\s*)?de\s+\d{{1,2}}\s+de\s+\w+\s+de\s+{_YEAR}|\s*(?:,\s*)?de\s+\d{{1,2}}/\d{{1,2}}/{_YEAR}|\s*(?:,\s*)?de\s+{_YEAR})?",
             "federal",
             "decreto_lei",
         ),
         # Medida Provisória / MP
         (
             rf"\b(?:Medida\s+Provis[oó]ria|MP)\s*(?:n\.?[º°o]?\.?\s*)?{_NUM}"
-            rf"(?:\s*/\s*{_YEAR}|\s*,?\s*de\s+\d{{1,2}}\s+de\s+\w+\s+de\s+{_YEAR}|\s*,?\s*de\s+\d{{1,2}}/\d{{1,2}}/{_YEAR}|\s*,?\s*de\s+{_YEAR})?",
+            rf"(?:\s*/\s*{_YEAR}|\s*(?:,\s*)?de\s+\d{{1,2}}\s+de\s+\w+\s+de\s+{_YEAR}|\s*(?:,\s*)?de\s+\d{{1,2}}/\d{{1,2}}/{_YEAR}|\s*(?:,\s*)?de\s+{_YEAR})?",
             "federal",
             "medida_provisoria",
         ),
         # Decreto (não Decreto-Lei)
         (
             rf"\bDecreto\s*(?:n\.?[º°o]?\.?\s*)?{_NUM}"
-            rf"(?:\s*/\s*{_YEAR}|\s*,?\s*de\s+\d{{1,2}}\s+de\s+\w+\s+de\s+{_YEAR}|\s*,?\s*de\s+\d{{1,2}}/\d{{1,2}}/{_YEAR}|\s*,?\s*de\s+{_YEAR})?",
+            rf"(?:\s*/\s*{_YEAR}|\s*(?:,\s*)?de\s+\d{{1,2}}\s+de\s+\w+\s+de\s+{_YEAR}|\s*(?:,\s*)?de\s+\d{{1,2}}/\d{{1,2}}/{_YEAR}|\s*(?:,\s*)?de\s+{_YEAR})?",
             "federal",
             "decreto",
         ),
         # Lei ordinária
         (
             rf"\bLei\s*(?:n\.?[º°o]?\.?\s*)?{_NUM}"
-            rf"(?:\s*/\s*{_YEAR}|\s*,?\s*de\s+\d{{1,2}}\s+de\s+\w+\s+de\s+{_YEAR}|\s*,?\s*de\s+\d{{1,2}}/\d{{1,2}}/{_YEAR}|\s*,?\s*de\s+{_YEAR})?",
+            rf"(?:\s*/\s*{_YEAR}|\s*(?:,\s*)?de\s+\d{{1,2}}\s+de\s+\w+\s+de\s+{_YEAR}|\s*(?:,\s*)?de\s+\d{{1,2}}/\d{{1,2}}/{_YEAR}|\s*(?:,\s*)?de\s+{_YEAR})?",
             "federal",
             "lei",
         ),
@@ -753,15 +758,17 @@ def classe_chave(value: str | None) -> str:
     sem_acento = "".join(c for c in unicodedata.normalize("NFKD", value or "") if not unicodedata.combining(c))
     return "".join("no" if t in {"no", "nos", "na", "nas"} else t for t in sem_acento.lower().split())
 
+# O último ramo, sem grupo, consome a cadeia de recursos sem número (cada nível dela não a percorre de novo).
 _DECISION_RE = re.compile(
-    rf"\b({_DECISION_CLASSES})\s*(?:n\.?[º°o]?\.?\s*)?([\d.]+)(?![\d.]*[^\W\d_])"
+    rf"\b(?:({_DECISION_CLASSES})\s*(?:n\.?[º°o]?\.?\s*)?([\d.]+)(?![\d.]|[^\W\d_])"
     rf"(?:\s*/\s*(STF|STJ|[A-Z]{{2}}))?"
-    rf"(?:\s+(?:do|da)\s+(STF|STJ))?",
+    rf"(?:\s+(?:do|da)\s+(STF|STJ))?"
+    rf"|(?:{_CLASSES_NIVEL}\s+n[oa]s?\s+)+)",
     re.I,
 )
 
 # Tribunal declarado logo depois da citação de AR (", do STJ", " (STF)"), sem texto no meio.
-_AR_TRIBUNAL_LOGO_DEPOIS_RE = re.compile(r"\s*,?\s*(?:\(|(?:do|da)\s+)(STF|STJ)\b")
+_AR_TRIBUNAL_LOGO_DEPOIS_RE = re.compile(r"\s*(?:,\s*)?(?:\(|(?:do|da)\s+)(STF|STJ)\b")
 
 _SUMULA_RE = re.compile(
     r"\bS[uú]mula\s+(Vinculante\s+)?(?:n\.?[º°o]?\.?\s*)?(\d+)"
@@ -777,7 +784,7 @@ _TEMA_RE = re.compile(
 
 _ACORDAO_TCU_RE = re.compile(
     r"\bAc[oó]rd[aã]o\s+(?:TCU\s+)?(?:n\.?[º°o]?\.?\s*)?([\d.]+)\s*/\s*(\d{4})"
-    r"(?:\s*[-–—]?\s*(?:TCU\s*)?[-–—]?\s*(Plen[aá]rio|1[ªa]\s*C[aâ]mara|2[ªa]\s*C[aâ]mara|[A-Za-z0-9/-]+))?",
+    r"(?:\s*(?:[-–—]\s*)?(?:TCU\s*)?(?:[-–—]\s*)?(Plen[aá]rio|1[ªa]\s*C[aâ]mara|2[ªa]\s*C[aâ]mara|[A-Za-z0-9/-]+))?",
     re.I,
 )
 
@@ -794,7 +801,7 @@ _NORMATIVE_CTX_RE = re.compile(
 )
 
 _PAS_CVM_RE = re.compile(
-    r"\b(?:PAS(?:\s+CVM)?|Processo(?:\s+Administrativo\s+Sancionador)?\s+CVM|CVM\s*[,–-]?\s*Processo)\s*(?:n\.?[º°o]?\.?\s*)?((?:\d{5}\.\d{6}/\d{4}-\d{2})|(?:RJ\s*\d{4}/\d+))",
+    r"\b(?:PAS(?:\s+CVM)?|Processo(?:\s+Administrativo\s+Sancionador)?\s+CVM|CVM\s*(?:[,–-]\s*)?Processo)\s*(?:n\.?[º°o]?\.?\s*)?((?:\d{5}\.\d{6}/\d{4}-\d{2})|(?:RJ\s*\d{4}/\d+))",
     re.I,
 )
 
@@ -970,19 +977,41 @@ def _has_normative_context(text: str, start: int, end: int) -> bool:
     return False
 
 
-def _reference_boundary(text: str, start: int, end: int) -> bool:
+class _Trechos:
+    """Trechos sem espaço de um texto e o veredito de endereço de cada um. Vive só durante a extração que o criou."""
+
+    def __init__(self, text: str) -> None:
+        spans = [m.span() for m in re.finditer(r"\S+", text)]
+        self.inicios = [a for a, _ in spans]
+        self.fins = [b for _, b in spans]
+        self.enderecos: dict[tuple[int, int], bool] = {}
+
+
+def _envelope_e_endereco(envelope: str) -> bool:
+    if "://" in envelope or "@" in envelope:
+        return True
+    final = envelope.rstrip(".,;:!?\"'”’»")
+    # A extensão e o que a segue não têm espaço: só o último trecho pode casar.
+    inicio = max(len(final) - 1, 0)
+    while inicio and not final[inicio - 1].isspace():
+        inicio -= 1
+    return bool(re.compile(r"\.[A-Za-z][A-Za-z0-9]{1,9}(?:[?#]\S*)?$").search(final, inicio))
+
+
+def _reference_boundary(text: str, start: int, end: int, trechos: _Trechos | None = None) -> bool:
     """Pontuação de frase delimita; conectores de identificadores não delimitam."""
     # Parênteses e vírgulas dentro de endereços não são pontuação de frase.
-    left = start
-    right = end
-    while left and not text[left - 1].isspace():
-        left -= 1
-    while right < len(text) and not text[right].isspace():
-        right += 1
-    envelope = text[left:right]
-    if "://" in envelope or "@" in envelope or re.search(
-        r"\.[A-Za-z][A-Za-z0-9]{1,9}(?:[?#]\S*)?$", envelope.rstrip(".,;:!?\"'”’»")
-    ):
+    left, right = start, end
+    trechos = trechos or _Trechos(text)
+    inicios, fins = trechos.inicios, trechos.fins
+    if start and not text[start - 1].isspace():
+        left = inicios[bisect_right(inicios, start - 1) - 1]
+    if end < len(text) and not text[end].isspace():
+        right = fins[bisect_right(fins, end)]
+    endereco = trechos.enderecos.get((left, right))
+    if endereco is None:
+        endereco = trechos.enderecos[left, right] = _envelope_e_endereco(text[left:right])
+    if endereco:
         return False
     if start and (text[start - 1].isalnum() or text[start - 1] in "_-/\\.@+%#‐‑"):
         return False
@@ -996,10 +1025,10 @@ def _reference_boundary(text: str, start: int, end: int) -> bool:
 
 
 def _parse_work_match(
-    m: re.Match[str], authority: str, kind: str, text: str
+    m: re.Match[str], authority: str, kind: str, text: str, trechos: _Trechos | None = None
 ) -> Citation | None:
     raw = m.group(0)
-    if not _reference_boundary(text, m.start(), m.end()):
+    if not _reference_boundary(text, m.start(), m.end(), trechos):
         return None
     # Abreviações exigem caixa original e separação do número da norma.
     for token in re.finditer(r"\b(?:LC|MP|RCVM|ICVM|CF|CRFB|CR|CVM|CMN|BCB)\b", raw, re.I):
@@ -1057,7 +1086,7 @@ def _parse_work_match(
 
 # Pertença é estrutural: dispensa vocabulário de instrumentos privados.
 _BELONGING = re.compile(
-    r"\s*,?\s*(?:do|da|dos|das|de|no|na|nos|nas|"
+    r"\s*(?:,\s*)?(?:do|da|dos|das|de|no|na|nos|nas|"
     r"deste|desta|destes|destas|desse|dessa|desses|dessas|"
     r"daquele|daquela|daqueles|daquelas|neste|nesta|nesse|nessa)\b\s+(?=\w)", re.I,
 )
@@ -1096,7 +1125,7 @@ def _attach_devices(text: str, cites: list[Citation]) -> list[Citation]:
         confidence = cite.confidence
         # "art. X ... da Lei" / "arts. X e Y da LSA"
         m_before = re.search(
-            rf"({_DEVICE_CORE})\s*,?\s*(?:do|da|dos|das)?\s*$",
+            rf"({_DEVICE_CORE})\s*(?:,\s*)?(?:(?:do|da|dos|das)\s*)?$",
             before,
             re.I,
         )
@@ -1126,7 +1155,7 @@ def _attach_devices(text: str, cites: list[Citation]) -> list[Citation]:
             # Abertura/fecho devem envolver somente a cadeia, sem texto extra.
             paired = re.match(r"\s*([(–—-])\s*", after)
             m_after = _POST_DEVICE_RE.match(after)
-            possessive = re.match(rf"\s*,?\s*em\s+seu\s+({_DEVICE_CORE})", after, re.I)
+            possessive = re.match(rf"\s*(?:,\s*)?em\s+seu\s+({_DEVICE_CORE})", after, re.I)
             if possessive:
                 m_after = possessive
             paired_end = None
@@ -1180,7 +1209,7 @@ def _attach_devices(text: str, cites: list[Citation]) -> list[Citation]:
                 # Não atravessar outra norma, nem recuperar delimitador sem par.
                 limit = min([other.span[0] - end for other in cites
                              if other.span[0] >= end and other is not cite] or [len(after)])
-                proposal = _PROBABLE_POST.search(after, 0, limit)
+                proposal = next((m for m in _PROBABLE_POST.finditer(after, 0, limit) if m[1]), None)
                 proposal_end = None
                 # Pares podem aparecer depois de prosa intermediária na janela.
                 # Reutilizar só a cadeia, sem tornar essa busca canônica.
@@ -1333,6 +1362,8 @@ def _extract_base(texto: str) -> list[Citation]:
         return []
     _compile_work_patterns()
     text = texto
+    trechos = _Trechos(text)
+    territorial = cache(lambda: _territorial_na_frase(text, 0))  # uma varredura do texto, não uma por citação
     occupied = [False] * len(text)
     raw_cites: list[Citation] = []
 
@@ -1446,7 +1477,7 @@ def _extract_base(texto: str) -> list[Citation]:
 
     # 6) Decisões judiciais
     for m in _DECISION_RE.finditer(text):
-        if not _free(m.start(), m.end()):
+        if m.group(1) is None or not _free(m.start(), m.end()):
             continue
         cls = re.sub(r"\s+", " ", m.group(1)).strip()
         if cls.upper() == "RE" and m.start() > 0 and text[m.start() - 1].isalpha():
@@ -1512,10 +1543,10 @@ def _extract_base(texto: str) -> list[Citation]:
             ):
                 _mark(m.start(), m.end())
                 continue
-            c = _parse_work_match(m, auth, kind, text)
+            c = _parse_work_match(m, auth, kind, text, trechos)
             if c is None:
                 continue
-            if kind == "constituicao" and _territorial_na_frase(text, m.end()):
+            if kind == "constituicao" and territorial():
                 c.confidence = "provavel"
                 c.flags = [*c.flags, "constituicao_qualificador_territorial_na_frase"]
             work_cites.append(c)
@@ -1526,7 +1557,7 @@ def _extract_base(texto: str) -> list[Citation]:
         if not _free(m.start(), m.end()):
             continue
         token = m.group(0)
-        if not _reference_boundary(text, m.start(), m.end()):
+        if not _reference_boundary(text, m.start(), m.end(), trechos):
             continue
         if token.isalpha() and len(token) <= 5 and token != token.upper():
             continue
@@ -1605,7 +1636,7 @@ def _extract_base(texto: str) -> list[Citation]:
     # Constituição por apelido ("CF, a do Estado de São Paulo") passa pela mesma guarda territorial da frase.
     for cite in work_cites:
         if (cite.work is not None and cite.work.kind == "constituicao" and cite.confidence == "exata"
-                and _territorial_na_frase(text, cite.span[1])):
+                and territorial()):
             cite.confidence = "provavel"
             cite.flags = [*cite.flags, "constituicao_qualificador_territorial_na_frase"]
 
@@ -1660,6 +1691,9 @@ def _vizinhas(cite: Citation, todas: list[Citation], inicios: list[int]) -> list
     return [c for c in todas[max(0, ini - 50):fim] if c.span[1] >= cite.span[0] - 120]
 
 
+_OUTRO_ANO = re.compile(r"\s+de\s+(\d{4})\b")
+
+
 def _citacoes_por_apelido_novo(text: str, base: list[Citation]) -> list[Citation]:
     """Segunda passada: só os apelidos de uso corrente (`aliases.ALIASES_NOVOS`), sobre o texto, SEM alterar nenhuma citação da
     primeira. Uma citação só é acrescentada se o trecho dela não se sobrepõe ao de uma citação da primeira passada; sai `exata`
@@ -1669,8 +1703,9 @@ def _citacoes_por_apelido_novo(text: str, base: list[Citation]) -> list[Citation
         for i in range(*c.span):
             ocupado[i] = True
     novas: list[Citation] = []
+    trechos = _Trechos(text)
     for m in _NOVO_ALIAS_RE.finditer(text):
-        if any(ocupado[m.start():m.end()]) or not _reference_boundary(text, m.start(), m.end()):
+        if any(ocupado[m.start():m.end()]) or not _reference_boundary(text, m.start(), m.end(), trechos):
             continue
         token = m.group(0)
         if token.isalpha() and len(token) <= 5 and token != token.upper():
@@ -1682,7 +1717,7 @@ def _citacoes_por_apelido_novo(text: str, base: list[Citation]) -> list[Citation
         ):
             continue
         work = ALIASES_NOVOS.get(folded)
-        outro_ano = re.match(r"\s+de\s+(\d{4})\b", text[m.end():])
+        outro_ano = _OUTRO_ANO.match(text, m.end())
         if work is None or (outro_ano and int(outro_ano.group(1)) != work.year):  # "Código Penal de 1890" não é a obra do apelido
             continue
         historico = folded in APELIDOS_COM_ANTECESSOR
