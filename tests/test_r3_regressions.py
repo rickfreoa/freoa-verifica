@@ -14,7 +14,6 @@ from freoa_verifica.service import Verifica
 from freoa_verifica.temporal import select
 from freoa_verifica.transport import Response
 from tests.fixture_util import load_fixture, load_meta
-from tests.test_capturas_0166 import CASOS as CAPTURAS_SEM_IDENTIDADE_0166
 
 
 def clean(value):
@@ -26,10 +25,8 @@ def clean(value):
 
 
 # Registro de captura (`metadados_captura`) descreve um documento; não é norma.
-# A 0166 tem identidade nula por desenho, coberta na sua própria suíte.
 # Não filtrar pelo parser: perda de identidade numa norma comum deve falhar.
 NORMAS = [k for k, e in load_meta().items() if e.get("categoria") != "metadados_captura"
-          and k not in CAPTURAS_SEM_IDENTIDADE_0166
           and (k.startswith("planalto_") or k.endswith("consolid_docx") or k == "bcb_res_cmn_4966")]
 
 
