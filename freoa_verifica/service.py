@@ -3755,6 +3755,17 @@ class Verifica:
         status, evidence, rows = self._decision_evidence_rows(key, judgment_date)
         exige = self._exige_prova_unicidade(key, judgment_date)
         local_unico = status == "encontrada"
+        estado = self._estado_listagem(key)
+        if estado[0] and status in ("encontrada", "processo_confirmado"):
+            # Relê: outra chamada pode ter gravado parte do lote, ou o completado, depois da leitura acima.
+            status, evidence, rows = self._decision_evidence_rows(key, judgment_date)
+            local_unico = status == "encontrada"
+            if (not exige or status == "processo_confirmado") and self._listagem_pendente(key, estado):
+                status2, ev2 = self._confirm_decision_fonte(key, judgment_date, "nao_confirmado_no_acervo", None)
+                if status2 not in ("nao_confirmado_no_acervo", "indisponivel"):
+                    return status2, ev2
+                sem = self._sem_unicidade(key, judgment_date, "julgado_listado_nao_lido")
+                return sem if status2 != "indisponivel" else (status2, {**(ev2 or {}), "julgados_locais": sem[1]["julgados_locais"]})
         if not exige or status not in ("encontrada", "nao_confirmado_no_acervo"):
             return self._confirm_decision_fonte(key, judgment_date, status, evidence)
         excedentes = self._excedentes_unicidade(key, rows)
@@ -3769,7 +3780,7 @@ class Verifica:
             incompativel = (bool(self._decisoes_do_identificador(key)[1])
                             or not self._indice_local_compativel(key, rows[0]))
             prova = None if excedentes or incompativel else self._ler_prova_unicidade(key, rows[0])
-            if prova:
+            if prova and not self._listagem_pendente(key, estado):  # de novo, por último: outra chamada pode ter aberto a sua
                 return status, {**evidence, "prova_unicidade": prova}
             if self._offline():
                 return self._sem_unicidade(key, judgment_date, "offline")
@@ -3784,6 +3795,7 @@ class Verifica:
                 return status2, ev2
             _, mat = self._sem_unicidade(key, judgment_date, "fonte_indisponivel")
             return status2, {**(ev2 or {}), "julgados_locais": mat["julgados_locais"]}
+        estado = self._estado_listagem(key)
         _, _, rows2 = self._decision_evidence_rows(key, judgment_date)
         excedentes2 = self._excedentes_unicidade(key, rows2) if not self._offline() else excedentes
         nao_vetados2 = ([r for r in excedentes2 if not self._decisao_vetada(r["id"])]
@@ -3800,9 +3812,10 @@ class Verifica:
                     and not self._decisoes_do_identificador(key)[1]
                     and self._indice_local_compativel(key, rows2[0])):  # o índice pode ter mudado durante a recoleta
                 prova = self._gravar_prova_unicidade(key, rows2[0], listagem["fonte"], listagem.get("escopo"))
-                return status2, {**ev2, "prova_unicidade": prova}
+                if not self._listagem_pendente(key, estado):  # aberta no intervalo, a prova gravada não vale
+                    return status2, {**ev2, "prova_unicidade": prova}
             return self._sem_unicidade(key, judgment_date, "listagem_da_fonte_incompleta")
-        if not local_unico or status2 in ("processo_confirmado", "inexistente"):
+        if not local_unico or status2 in ("processo_confirmado", "inexistente", "unknown"):
             return status2, ev2
         return self._sem_unicidade(key, judgment_date, "fonte_nao_individualizou")
 
@@ -3818,8 +3831,9 @@ class Verifica:
             return status, evidence
         connector_id = 'cvm_colegiado' if key.court == 'cvm' else key.court
         connector = self._get(connector_id)
+        vista = self._estado_listagem(key)[0]  # antes de consultar a fonte: outra chamada pode registrar uma mais nova
         try:
-            selected_response = None
+            selected_response = aberta = None  # `aberta`: mais de um item listado, registrado antes de qualquer leitura
             if key.court == 'stf' and key.class_.lower().startswith('tema'):
                 cand = connector.resolve({'tema':key.number})
             elif key.court == 'tcu':
@@ -3831,15 +3845,20 @@ class Verifica:
                     acertos = lst.get('acertos') or []
                     listagem.update(fonte=connector.id, total=len(acertos), completa=bool(lst.get('completa')),
                                     escopo='varredura completa da lista de acórdãos do TCU pelo número e ano')
-                    if len(acertos) > 1 and lst.get('completa'):
-                        for c in acertos:
-                            self._index_candidate_juris(connector, c)
-                        return self._decision_evidence(key, judgment_date)
+                    aberta = self._abrir_listagem(key) if len(acertos) > 1 else None
+                    if aberta and lst.get('completa'):
+                        if not self._indexar_listados(key, connector, acertos, vista, aberta):
+                            if (evidence or {}).get('motivo') == 'OBTENCAO_EM_CAMINHO_VETADO':  # 0106
+                                return status, evidence
+                            return self._sem_unicidade(key, judgment_date, 'julgado_listado_nao_lido')
+                        return self._evidencia_apos_listagem(key, judgment_date)
                 else:
                     cand = connector.resolve(f'{key.number}/{key.year}')
             elif key.court == 'cvm':
                 found = connector.search(key.number, limite=10)
-                matches = []
+                if max(len(found), getattr(found, 'total', None) or 0) > 1:
+                    aberta = self._abrir_listagem(key)
+                matches, todos = [], []  # `todos`: o processo inteiro, de qualquer data
                 do_identificador = 0
                 numero_norm = re.sub(r'[^a-z0-9]','',key.number.lower())
                 for candidate in found:
@@ -3855,6 +3874,7 @@ class Verifica:
                         do_identificador += 1
                     if not mesmo:
                         continue
+                    todos.append((candidate, response))
                     if judgment_date and decision.judgment_date != judgment_date:
                         continue
                     matches.append((candidate,response))
@@ -3870,7 +3890,11 @@ class Verifica:
             else:
                 if key.court == 'stj' and _aceita_listagem(connector.resolve):
                     lst: dict = {}
-                    cand = connector.resolve({'classe':key.class_, 'numero':key.number, 'uf':key.uf}, listagem=lst)
+                    try:
+                        cand = connector.resolve({'classe':key.class_, 'numero':key.number, 'uf':key.uf}, listagem=lst)
+                    finally:  # os ocultos também foram listados
+                        if len(lst.get('acertos') or []) + int(lst.get('ocultos') or 0) > 1:
+                            aberta = self._abrir_listagem(key)
                     acertos = lst.get('acertos') or []
                     ocultos = int(lst.get('ocultos') or 0)  # espelhos de obtenção vetada (0106): contam no total
                     listagem.update(documento=lst.get('documento'))  # fixado antes da resolução individual
@@ -3880,13 +3904,23 @@ class Verifica:
                                            'número; decisões monocráticas não constam do índice')
                     if len(acertos) > 1:
                         # Mais de um julgado para a classe completa e o número: todos entram no acervo.
-                        for h in acertos:
-                            c = connector.resolve({'documento': h})
-                            if c is not None:
-                                self._index_candidate_juris(connector, c)
-                        return self._decision_evidence(key, judgment_date)
+                        if not self._indexar_listados(key, connector, (connector.resolve({'documento': h}) for h in acertos),
+                                                      vista, aberta, completa=not ocultos and bool(lst.get('completa'))):
+                            if (evidence or {}).get('motivo') == 'OBTENCAO_EM_CAMINHO_VETADO':  # 0106
+                                return status, evidence
+                            return self._sem_unicidade(key, judgment_date, 'julgado_listado_nao_lido')
+                        return self._evidencia_apos_listagem(key, judgment_date)
                 else:
                     cand = connector.resolve({'classe':key.class_, 'numero':key.number, 'uf':key.uf})
+            if key.court == 'cvm' and aberta:  # 0112: a listagem conta o processo, não a data; menção só se lê
+                self._admitir_capturas_lote(connector, [response for _candidate, response in todos])
+                if not self._indexar_listados(key, connector, [c for c, _ in todos], vista, aberta,
+                                              {id(c): r for c, r in todos}, completa=listagem['completa']):
+                    if (evidence or {}).get('motivo') == 'OBTENCAO_EM_CAMINHO_VETADO':  # 0106
+                        return status, evidence
+                    return self._sem_unicidade(key, judgment_date, 'julgado_listado_nao_lido')
+                if todos:
+                    return self._evidencia_apos_listagem(key, judgment_date)
             if cand is None:
                 negative = getattr(connector,'last_not_found_response',None)
                 if key.court == 'stf' and negative is not None:
@@ -3920,7 +3954,7 @@ class Verifica:
             if key.organ and self._organ_key(parsed.organ) != self._organ_key(key.organ):
                 return status, evidence
             if key.court == "cvm":  # todas as capturas correspondentes antes da 1ª decisão; conflito = indisponível
-                self._admitir_capturas_lote(connector, [response for _candidate, response in matches])
+                self._admitir_capturas_lote(connector, [response for _candidate, response in todos])
             indexed = self._index_candidate_juris(connector, cand, captured_response=resp)
             if not indexed or not indexed.get("capture_id"):
                 return "indisponivel", evidence
@@ -3928,10 +3962,12 @@ class Verifica:
             if listagem.get("documento") is not None and not (
                     str(cand.key) == str(listagem["documento"]) == str(parsed.official_id)):
                 listagem["official_id"] = None  # listado, candidato e parser divergem: nenhuma prova
-            if key.court == "cvm":
-                for candidate,response in matches[1:]:
-                    self._index_candidate_juris(connector,candidate,captured_response=response)
-            return self._decision_evidence(key,judgment_date)
+            if (vista and listagem.get('completa') and listagem.get('total') == 1
+                    and self._estado_listagem(key)[1]):  # o único listado está gravado, salvo listagem mais nova
+                nova = self._abrir_listagem(key, se_a_ultima_for=vista)
+                if nova:
+                    self._fechar_listagem(key, nova, vista)
+            return self._evidencia_apos_listagem(key, judgment_date)
         except Unavailable as exc:
             if (evidence or {}).get('motivo') == 'OBTENCAO_EM_CAMINHO_VETADO':  # 0106: a decisão vetada vem antes de qualquer falha
                 return status, evidence
@@ -3942,6 +3978,97 @@ class Verifica:
             if (evidence or {}).get('motivo') == 'OBTENCAO_EM_CAMINHO_VETADO':
                 return status, evidence
             return 'indisponivel', {**(evidence or {}), 'motivo':type(exc).__name__}
+
+    def _indexar_listados(self, key, connector, cands, vista: str | None, aberta: str, respostas: dict | None = None,
+                          *, completa: bool = True) -> bool:
+        """Julgados que a fonte listou para a mesma chave: lidos todos antes de gravar o primeiro. `False` se algum não
+        foi obtido, lido ou gravado: o que restasse no acervo não provaria a unicidade (decisão 0112). Listagem não
+        `completa` fica aberta."""
+        try:
+            lidos = []
+            for cand in cands:
+                if cand is None:
+                    raise Unavailable("EVIDENCIA_AUSENTE")
+                resp = respostas[id(cand)] if respostas else connector.fetch(cand)
+                parsed = (connector.parse_candidate(resp, cand) if hasattr(connector, "parse_candidate")
+                          else connector.parse(resp))
+                lidos.append((cand, resp, parsed))
+            # Renova-se antes de gravar: quem viu a anterior antes de consultar a fonte já não abre nem fecha por cima desta.
+            anterior, aberta = aberta, self._abrir_listagem(key)
+            self.conn.execute("INSERT INTO meta(key, value) VALUES ('fecho_' || ?, '')", (anterior,))
+            self.conn.commit()
+            gravados = [self._index_candidate_juris(connector, c, captured_response=r, captured_parsed=p)
+                        for c, r, p in lidos]
+            # Todos com captura, distintos e entre os julgados que a unicidade desta chave conta (0151), sem os vetados.
+            presentes = {r["official_id"] for r in self._decisoes_do_identificador(key)[0]}
+            oficiais = {p.official_id for _, _, p in lidos}
+            if not oficiais <= presentes:  # número com outra grafia na fonte: a contagem larga varre o tribunal
+                presentes |= {r["official_id"] for r in self._excedentes_unicidade(key, []) if not self._decisao_vetada(r["id"])}
+            if (len(oficiais) == len(lidos) and oficiais <= presentes
+                    and all(item and item.get("capture_id") for item in gravados)):
+                return not completa or self._fechar_listagem(key, aberta, vista)
+        except Exception:  # noqa: BLE001,S110 (qualquer causa: o item listado não foi lido ou gravado)
+            pass
+        self._abrir_listagem(key, se_a_ultima_nao_for=aberta)  # outra, fechada durante a leitura, não encobre a falha
+        return False
+
+    # Listagem da fonte com mais de um julgado para a chave: abre-se na `meta` antes da leitura e só se fecha quando todos
+    # entraram no acervo (só acréscimo). Enquanto a última está aberta, nenhum se confirma sozinho. A ordem é um número dado
+    # pela própria inserção, e cada passo é um comando só: duas conexões não se atropelam.
+    def _chave_listagem(self, key) -> str:
+        num = re.sub(r"[^a-z0-9]", "", (key.number or "").lower())
+        court = (key.court or "").lower()
+        colegiado = self._organ_key(key.organ) if court == "tcu" else ""  # no TCU, individualiza
+        return ":".join(["listagem_multipla", court, _classe_norm(key.class_), num, str(key.year or ""), colegiado]) + "@"
+
+    def _estado_listagem(self, key) -> tuple[str | None, bool]:
+        """A última listagem da chave e se está aberta, num comando só. Só a CVM, o TCU e o STJ têm listagem."""
+        if (key.court or "").lower() not in ("cvm", "tcu", "stj"):
+            return None, False
+        chave = self._chave_listagem(key)
+        ultima, aberta = self.conn.execute(
+            "SELECT k, k IS NOT NULL AND NOT EXISTS (SELECT 1 FROM meta WHERE key = 'fecho_' || k) "
+            "FROM (SELECT MAX(key) AS k FROM meta WHERE key > ? AND key < ?)", (chave, chave + ":")).fetchone()
+        return ultima, bool(aberta)
+
+    def _listagem_pendente(self, key, antes: tuple[str | None, bool]) -> bool:
+        """Depois de ler o acervo: a última está aberta, ou o estado mudou durante a leitura, que pode ter pegado um lote pela
+        metade. Fechada e igual antes e depois, nenhum lote se gravou no intervalo."""
+        agora = self._estado_listagem(key)
+        return agora[1] or agora != antes
+
+    def _evidencia_apos_listagem(self, key, judgment_date):
+        antes = self._estado_listagem(key)
+        lida = self._decision_evidence(key, judgment_date)
+        if lida[0] in ("encontrada", "processo_confirmado") and self._listagem_pendente(key, antes):
+            return self._sem_unicidade(key, judgment_date, "julgado_listado_nao_lido")
+        return lida
+
+    def _abrir_listagem(self, key, *, se_a_ultima_for: str | None = None, se_a_ultima_nao_for: str | None = None) -> str | None:
+        return self._abrir_listagem_chave(self.conn, self._chave_listagem(key), se_a_ultima_for, se_a_ultima_nao_for)
+
+    @staticmethod
+    def _abrir_listagem_chave(conn, chave, se_a_ultima_for=None, se_a_ultima_nao_for=None):
+        marca = new_ulid()
+        conn.execute(
+            "INSERT INTO meta(key, value) SELECT ? || printf('%09d', COALESCE(CAST(substr(k, ?) AS INTEGER), 0) + 1), ? "
+            "FROM (SELECT MAX(key) AS k FROM meta WHERE key > ? AND key < ?) WHERE (? IS NULL OR k = ?) AND (? IS NULL OR k <> ?)",
+            (chave, len(chave) + 1, marca, chave, chave + ":", se_a_ultima_for, se_a_ultima_for,
+             se_a_ultima_nao_for, se_a_ultima_nao_for))
+        conn.commit()
+        aberta = conn.execute("SELECT key FROM meta WHERE key > ? AND key < ? AND value = ?",
+                                   (chave, chave + ":", marca)).fetchone()
+        return aberta[0] if aberta else None
+
+    def _fechar_listagem(self, key, aberta: str, vista: str | None) -> bool:
+        """Fecha se nenhuma outra, posterior à que se via antes de consultar a fonte, está aberta."""
+        chave = self._chave_listagem(key)
+        self.conn.execute(
+            "INSERT INTO meta(key, value) SELECT 'fecho_' || ?, '' WHERE NOT EXISTS (SELECT 1 FROM meta m WHERE m.key > ? "
+            "AND m.key < ? AND m.key <> ? AND NOT EXISTS (SELECT 1 FROM meta f WHERE f.key = 'fecho_' || m.key))",
+            (aberta, vista or chave, chave + ":", aberta))
+        self.conn.commit()
+        return self.conn.execute("SELECT 1 FROM meta WHERE key = 'fecho_' || ?", (aberta,)).fetchone() is not None
 
     def _confirm_cnj(self, cite, judgment_date=None):
         if 'cnj_dv_invalido' in cite.flags:
@@ -4717,7 +4844,7 @@ class Verifica:
             self._last_juris_capture = (response.body,key,capture_id)
         return capture_id
 
-    def _index_candidate_juris(self, connector, cand: Candidate, captured_response=None) -> dict[str, Any] | None:
+    def _index_candidate_juris(self, connector, cand: Candidate, captured_response=None, captured_parsed=None) -> dict[str, Any] | None:
         """Unavailable do conector sobe sempre ao controlador (confirmação, pesquisa, semente), que
         interrompe a fonte e declara a categoria; só falha que não é de indisponibilidade vira candidato
         só com metadados."""
@@ -4745,7 +4872,7 @@ class Verifica:
             self.conn.commit()
             resp = captured_response or connector.fetch(cand)
             parse_candidate = getattr(connector, "parse_candidate", None)
-            parsed = parse_candidate(resp, cand) if parse_candidate else connector.parse(resp)
+            parsed = captured_parsed or (parse_candidate(resp, cand) if parse_candidate else connector.parse(resp))
             capture_id = self._save_juris_capture(connector,resp)
             if isinstance(parsed, ParsedDecision):
                 ementa = parsed.ementa or ementa
