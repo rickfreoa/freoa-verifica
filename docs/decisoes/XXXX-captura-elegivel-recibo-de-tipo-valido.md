@@ -13,5 +13,10 @@ Complemento da decisão 0112, item 8. Numeração reservada ao supervisor.
 4. Obra sem captura elegível recebe o mesmo tratamento de obra sem captura:
    nenhuma dimensão `verified`, nenhuma exceção e resposta serializável em JSON.
 5. Acervos cujos recibos são todos de tipo válido conservam os mesmos resultados.
+6. A situação cadastral e o aviso de envelhecimento selecionam apenas recibos
+   elegíveis. A cobertura do snapshot agrega apenas esses recibos.
+7. A exportação exige recibos de tipo válido, assim como a instalação. Se essa
+   condição não for satisfeita, retorna `snapshot_recibo_tipo_invalido` antes de
+   criar o destino. A origem permanece intacta.
 
 A contagem de capturas inelegíveis em comando de saúde fica para a 1.4.1.

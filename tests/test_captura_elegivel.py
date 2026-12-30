@@ -173,3 +173,72 @@ def test_reprocessamento_considera_recibo_elegivel(tmp_path):
         out = svc.reprocessar_capturas()
         assert out["reprocessados"] == 0
         assert out["falhas"] == []
+
+
+@pytest.mark.parametrize("campo", ["fetched_at", "url", "sha256", "final_url"])
+def test_situacao_seleciona_recibo_elegivel(tmp_path, campo):
+    from freoa_verifica import situacao
+    from tests.test_c2_situacao import _art, _CvmFake, _indexar_cvm, _PAGINA
+
+    with Verifica(home=tmp_path) as svc:
+        rw, cand, path = _indexar_cvm(svc)
+        pagina = _PAGINA.format(titulo="Resolução CVM 80", extra="")
+        ws = situacao.registrar_cvm(svc.conn, svc.home, _CvmFake(pagina.encode()), cand, rw)
+        assert situacao.carregar(svc.conn, rw, svc.home).situacao == "vigente_declarada"
+        trigger = svc.conn.execute("SELECT sql FROM sqlite_master WHERE name='capture_no_update'").fetchone()[0]
+        svc.conn.execute("DROP TRIGGER capture_no_update")
+        try:
+            svc.conn.execute(f"UPDATE capture SET {campo}=CAST({campo} AS BLOB) WHERE id=?", (ws.captura_id,))
+        finally:
+            svc.conn.execute(trigger)
+            svc.conn.commit()
+        assert situacao.carregar(svc.conn, rw, svc.home).situacao == "ilegivel"
+        assert situacao._recibo_da_captura(svc.conn, ws, rw) is None
+        out = svc.verificar_citacao(f"Resolução CVM 80/2022, {_art(path)}")
+        json.dumps(out)
+        assert out["temporal"]["status"] == "unknown"
+        assert all(e.get("capture_id") != ws.captura_id for e in out["temporal"]["evidence"])
+
+
+@pytest.mark.parametrize("campo", ["fetched_at", "url", "sha256", "final_url"])
+def test_cobertura_seleciona_recibo_elegivel(tmp_path, campo):
+    from freoa_verifica.snapshot import _cobertura
+
+    with Verifica(home=tmp_path) as svc:
+        _indexar(svc, "1º de janeiro", ANTIGA, "2000-01-01")
+        assert _cobertura(svc.conn)["planalto"]["capturas"] == 1
+        _selecionar_tipo(svc.conn, campo)
+        assert _cobertura(svc.conn) == {}
+        json.dumps(_cobertura(svc.conn))
+
+
+@pytest.mark.parametrize("campo", ["fetched_at", "url", "sha256", "final_url"])
+def test_exportacao_requer_recibos_elegiveis(tmp_path, campo):
+    from freoa_verifica.snapshot import export_snapshot
+
+    home, destino = tmp_path / "home", tmp_path / "snapshot"
+    with Verifica(home=home) as svc:
+        _indexar(svc, "1º de janeiro", ANTIGA, "2000-01-01")
+        _selecionar_tipo(svc.conn, campo)
+        out = export_snapshot(svc.conn, home, destino)
+        assert out == {"status": "erro", "motivo": "snapshot_recibo_tipo_invalido"}
+        json.dumps(out)
+        assert not destino.exists()
+
+
+@pytest.mark.parametrize("campo", ["fetched_at", "url", "sha256", "final_url"])
+def test_envelhecimento_seleciona_recibo_elegivel(tmp_path, campo):
+    from datetime import date
+
+    from freoa_verifica.acervo import envelhecimento
+
+    with Verifica(home=tmp_path) as svc:
+        _indexar(svc, "1º de janeiro", "2026-12-29T00:00:00+00:00", "2000-01-01")
+        assert envelhecimento(svc.conn, hoje=date(2026, 12, 30)) is None
+        _selecionar_tipo(svc.conn, campo)
+        assert envelhecimento(svc.conn, hoje=date(2026, 12, 30)) is None
+        _indexar(svc, "1º de janeiro", ANTIGA, "2000-01-01")
+        out = envelhecimento(svc.conn, hoje=date(2026, 12, 30))
+        assert out is not None
+        assert (out["obras"], out["de"], out["captura_mais_antiga"]) == (1, 1, "2026-01-01")
+        json.dumps(out)

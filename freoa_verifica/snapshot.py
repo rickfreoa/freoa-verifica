@@ -150,8 +150,8 @@ def _cobertura(conn: sqlite3.Connection) -> dict[str, Any]:
 
     out: dict[str, Any] = {}
     rows = conn.execute(
-        "SELECT source_id, MIN(fetched_at), MAX(fetched_at), COUNT(*) "
-        "FROM capture GROUP BY source_id"
+        "SELECT source_id, MIN(fetched_at), MAX(fetched_at), COUNT(*) "  # noqa: S608 - predicado SQL interno
+        f"FROM capture WHERE {repo.recibo_tipo_valido_sql()} GROUP BY source_id"  # noqa: S608 - predicado SQL interno
     ).fetchall()
     for sid, mn, mx, n in rows:
         out[sid] = {
@@ -414,6 +414,9 @@ def export_snapshot(
 
     if recorte not in ("completo", "legislacao"):
         return {"status": "erro", "motivo": "recorte_invalido"}
+    if conn.execute(
+            f"SELECT 1 FROM capture WHERE NOT {repo.recibo_tipo_valido_sql()} LIMIT 1").fetchone():  # noqa: S608 - predicado SQL interno
+        return {"status": "erro", "motivo": "snapshot_recibo_tipo_invalido"}
     filtros = None
     if recorte == "legislacao":
         try:
