@@ -723,7 +723,8 @@ class StjConnector(Connector):
                                     continue
                                 cached_body = self._bytes_ok(info.get("sha256"))
                                 receipt = self.sync_state.conn.execute(
-                                    "SELECT fetched_at FROM capture WHERE sha256=? AND url=? "
+                                    "SELECT fetched_at FROM capture WHERE sha256=? AND url=? "  # noqa: S608 - predicado SQL interno
+                                    f"AND {importlib.import_module('freoa_verifica.store.repo').recibo_tipo_valido_sql()} "
                                     "AND id NOT IN (SELECT capture_id FROM capture_marca) ORDER BY fetched_at LIMIT 1",
                                     (info["sha256"], url)).fetchone() if cached_body else None
                                 if receipt:

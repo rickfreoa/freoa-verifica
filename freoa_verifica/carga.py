@@ -576,9 +576,10 @@ def carregar(svc, conn, orcamento, fase, ate=None, *, limite=None, dormir=time.s
     for item in fila:
         chave = _chave(item)
         caps = conn.execute(
-            "SELECT c.id FROM capture c JOIN parsed_document pd ON pd.capture_id=c.id "
+            "SELECT c.id FROM capture c JOIN parsed_document pd ON pd.capture_id=c.id "  # noqa: S608 - predicado SQL interno
             "JOIN work w ON w.id=pd.work_id WHERE c.source_id='planalto' AND w.authority='federal' "
-            "AND w.kind=? AND w.number=? AND w.year=? ORDER BY c.fetched_at DESC, c.id DESC",
+            "AND w.kind=? AND w.number=? AND w.year=? "
+            f"AND {repo.recibo_tipo_valido_sql('c')} ORDER BY c.fetched_at DESC, c.id DESC",
             (chave.kind, chave.number, chave.year),
         ).fetchall()
         for cap in caps:

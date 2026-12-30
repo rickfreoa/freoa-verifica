@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from freoa_verifica.ids import new_ulid
+from freoa_verifica.store.repo import recibo_tipo_valido_sql
 from freoa_verifica.registro import checkpoint_truncate
 from freoa_verifica.parsers.model import document_from_dict
 
@@ -154,7 +155,7 @@ def reindexar_fts(conn: sqlite3.Connection, divergentes: list | None = None) -> 
         "FROM parsed_document pd "
         "JOIN capture c ON c.id=pd.capture_id JOIN work w ON w.id=pd.work_id "
         "WHERE pd.model_json IS NOT NULL AND w.authority NOT LIKE 'invalidated:%' "
-        "ORDER BY pd.work_id, c.fetched_at DESC, c.id DESC").fetchall()
+        f"AND {recibo_tipo_valido_sql('c')} ORDER BY pd.work_id, c.fetched_at DESC, c.id DESC").fetchall()
     canonicas = {r["work_id"] for r in rows if not r["cand"]}
     vistos: set[tuple[str, int]] = set()
     for row in rows:

@@ -14,6 +14,14 @@ from freoa_verifica.store.db import data_home
 from freoa_verifica.transport import Response
 
 
+def recibo_tipo_valido_sql(alias: str = "capture") -> str:
+    """Predicado SQL de elegibilidade do recibo; alias é interno à consulta."""
+    return (
+        f"(typeof({alias}.fetched_at)='text' AND typeof({alias}.url)='text' "
+        f"AND typeof({alias}.sha256)='text' AND typeof({alias}.final_url) IN ('text','null'))"
+    )
+
+
 class IdentityConflict(Exception):
     """Identidade já existe com atributos incompatíveis."""
 
@@ -248,7 +256,8 @@ def conferir_recibo_navegador(row) -> dict[str, Any]:
 
 
 def get_capture(conn: sqlite3.Connection, capture_id: str) -> dict[str, Any] | None:
-    row = conn.execute("SELECT * FROM capture WHERE id=?", (capture_id,)).fetchone()
+    row = conn.execute(f"SELECT * FROM capture WHERE id=? AND {recibo_tipo_valido_sql()}",  # noqa: S608 - predicado SQL interno
+                       (capture_id,)).fetchone()
     return dict(row) if row else None
 
 
@@ -915,13 +924,13 @@ def get_parsed_document(
 def captures_for_work(conn: sqlite3.Connection, work_id: str) -> list[dict[str, Any]]:
     """Capturas ligadas à obra via redaction → occurrence → extract."""
     rows = conn.execute(
-        "SELECT c.*, pd.profile, pd.parser_version, pd.quarantined, pd.candidato_ao_vivo, "
+        "SELECT c.*, pd.profile, pd.parser_version, pd.quarantined, pd.candidato_ao_vivo, "  # noqa: S608 - predicado SQL interno
         "pd.issues_json, pd.ambiguous_paths_json, pd.editorial_json "
         "FROM capture c LEFT JOIN parsed_document pd ON pd.capture_id=c.id "
-        "WHERE pd.work_id=? OR c.id IN ("
+        f"WHERE {recibo_tipo_valido_sql('c')} AND (pd.work_id=? OR c.id IN ("
         "SELECT e.capture_id FROM extract e JOIN occurrence o ON o.extract_id=e.id "
         "JOIN redaction r ON r.id=o.redaction_id JOIN provision p ON p.id=r.provision_id "
-        "WHERE p.work_id=?) ORDER BY c.fetched_at DESC, c.id DESC",
+        "WHERE p.work_id=?)) ORDER BY c.fetched_at DESC, c.id DESC",
         (work_id, work_id),
     ).fetchall()
     return [dict(row) for row in rows]
@@ -968,6 +977,7 @@ def avaliar_monotonia(conn: sqlite3.Connection, work_id: str, *, marcar: bool = 
     rows = conn.execute(
         "SELECT pd.capture_id, pd.model_json FROM parsed_document pd JOIN capture c ON c.id=pd.capture_id "
         f"WHERE pd.work_id=? AND pd.model_json IS NOT NULL AND pd.candidato_ao_vivo=0 "
+        f"AND {recibo_tipo_valido_sql('c')} "
         f"AND c.source_id IN ({','.join('?' * len(FONTES_COMPILADAS))}) ORDER BY c.fetched_at, c.id",
         (work_id, *FONTES_COMPILADAS)).fetchall()
     vigente: set[tuple[str, str]] | None = None

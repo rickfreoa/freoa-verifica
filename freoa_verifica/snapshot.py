@@ -848,8 +848,7 @@ def _merge_attach(live_db: Path, snap_db: Path) -> list:
         # Tipos dos recibos recebidos: o SQLite aceita qualquer tipo, e `fetched_at` fora de texto mudaria a captura
         # canônica do ato (ordenaria depois de todo texto). Pacote com recibo fora do tipo é recusado.
         if conn.execute(
-                "SELECT 1 FROM snap.capture WHERE typeof(fetched_at) != 'text' OR typeof(url) != 'text' "
-                "OR typeof(sha256) != 'text' OR typeof(final_url) NOT IN ('text', 'null') LIMIT 1").fetchone():
+                f"SELECT 1 FROM snap.capture WHERE NOT {repo.recibo_tipo_valido_sql()} LIMIT 1").fetchone():  # noqa: S608 - predicado SQL interno
             raise ValueError("snapshot_recibo_tipo_invalido")
         # Resolve todos os IDs de captura antes de ler recibos B; a ordem SQL
         # não garante que A venha antes de B, inclusive nas colisões naturais.

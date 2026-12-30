@@ -87,10 +87,10 @@ def _principal(conn, work_id: str):
     _, perdas, _ = repo.avaliar_monotonia(conn, work_id)
     rebaixadas = {p["capture_id"] for p in perdas}
     linhas = conn.execute(
-        "SELECT c.id, c.sha256, c.fetched_at, pd.model_json FROM parsed_document pd "
+        "SELECT c.id, c.sha256, c.fetched_at, pd.model_json FROM parsed_document pd "  # noqa: S608 - predicado SQL interno
         "JOIN capture c ON c.id=pd.capture_id WHERE pd.work_id=? AND c.source_id='planalto' "
         "AND pd.profile='planalto' AND pd.model_json IS NOT NULL AND pd.candidato_ao_vivo=0 "
-        "ORDER BY c.fetched_at DESC, c.id DESC", (work_id,)).fetchall()
+        f"AND {repo.recibo_tipo_valido_sql('c')} ORDER BY c.fetched_at DESC, c.id DESC", (work_id,)).fetchall()
     return next((r for r in linhas if r["id"] not in rebaixadas), None)
 
 
@@ -189,9 +189,9 @@ def _itens(conn, home: Path, obra: tuple[str, str, str] | None) -> list[dict]:
     obras_planalto: dict[tuple, str] = {}
     if _tem_tabela(conn, "parsed_document"):
         for r in conn.execute(
-            "SELECT DISTINCT w.kind, w.number, w.year, w.id FROM work w JOIN parsed_document pd ON pd.work_id=w.id "
+            "SELECT DISTINCT w.kind, w.number, w.year, w.id FROM work w JOIN parsed_document pd ON pd.work_id=w.id "  # noqa: S608 - predicado SQL interno
             "JOIN capture c ON c.id=pd.capture_id WHERE w.authority='federal' AND c.source_id='planalto' "
-            "AND pd.model_json IS NOT NULL ORDER BY w.id"):
+            f"AND pd.model_json IS NOT NULL AND {repo.recibo_tipo_valido_sql('c')} ORDER BY w.id"):
             obras_planalto.setdefault((r["kind"], str(r["number"]), r["year"]), r["id"])
     chaves = set(cotejos) | set(obras_planalto)
     if obra is not None:
