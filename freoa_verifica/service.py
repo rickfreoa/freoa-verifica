@@ -3806,7 +3806,7 @@ class Verifica:
         connector = self._get(connector_id)
         vista = self._estado_listagem(key)[0]  # antes de consultar a fonte: outra chamada pode registrar uma mais nova
         try:
-            selected_response = None
+            selected_response = aberta = None  # `aberta`: mais de um item listado, registrado antes de qualquer leitura
             if key.court == 'stf' and key.class_.lower().startswith('tema'):
                 cand = connector.resolve({'tema':key.number})
             elif key.court == 'tcu':
@@ -3818,8 +3818,9 @@ class Verifica:
                     acertos = lst.get('acertos') or []
                     listagem.update(fonte=connector.id, total=len(acertos), completa=bool(lst.get('completa')),
                                     escopo='varredura completa da lista de acórdãos do TCU pelo número e ano')
-                    if len(acertos) > 1 and lst.get('completa'):
-                        if not self._indexar_listados(key, connector, acertos, vista):
+                    aberta = self._abrir_listagem(key) if len(acertos) > 1 else None
+                    if aberta and lst.get('completa'):
+                        if not self._indexar_listados(key, connector, acertos, vista, aberta):
                             if (evidence or {}).get('motivo') == 'OBTENCAO_EM_CAMINHO_VETADO':  # 0106
                                 return status, evidence
                             return self._sem_unicidade(key, judgment_date, 'julgado_listado_nao_lido')
@@ -3828,6 +3829,8 @@ class Verifica:
                     cand = connector.resolve(f'{key.number}/{key.year}')
             elif key.court == 'cvm':
                 found = connector.search(key.number, limite=10)
+                if max(len(found), getattr(found, 'total', None) or 0) > 1:
+                    aberta = self._abrir_listagem(key)
                 matches, todos = [], []  # `todos`: o processo inteiro, de qualquer data
                 do_identificador = 0
                 numero_norm = re.sub(r'[^a-z0-9]','',key.number.lower())
@@ -3860,7 +3863,11 @@ class Verifica:
             else:
                 if key.court == 'stj' and _aceita_listagem(connector.resolve):
                     lst: dict = {}
-                    cand = connector.resolve({'classe':key.class_, 'numero':key.number, 'uf':key.uf}, listagem=lst)
+                    try:
+                        cand = connector.resolve({'classe':key.class_, 'numero':key.number, 'uf':key.uf}, listagem=lst)
+                    finally:  # os ocultos também foram listados
+                        if len(lst.get('acertos') or []) + int(lst.get('ocultos') or 0) > 1:
+                            aberta = self._abrir_listagem(key)
                     acertos = lst.get('acertos') or []
                     ocultos = int(lst.get('ocultos') or 0)  # espelhos de obtenção vetada (0106): contam no total
                     listagem.update(documento=lst.get('documento'))  # fixado antes da resolução individual
@@ -3870,19 +3877,23 @@ class Verifica:
                                            'número; decisões monocráticas não constam do índice')
                     if len(acertos) > 1:
                         # Mais de um julgado para a classe completa e o número: todos entram no acervo.
-                        if not self._indexar_listados(
-                                key, connector, (connector.resolve({'documento': h}) for h in acertos), vista):
+                        if not self._indexar_listados(key, connector, (connector.resolve({'documento': h}) for h in acertos),
+                                                      vista, aberta, completa=not ocultos and bool(lst.get('completa'))):
                             if (evidence or {}).get('motivo') == 'OBTENCAO_EM_CAMINHO_VETADO':  # 0106
                                 return status, evidence
                             return self._sem_unicidade(key, judgment_date, 'julgado_listado_nao_lido')
                         return self._evidencia_apos_listagem(key, judgment_date)
                 else:
                     cand = connector.resolve({'classe':key.class_, 'numero':key.number, 'uf':key.uf})
-            if (cand is not None and vista and listagem.get('completa') and listagem.get('total') == 1
-                    and self._estado_listagem(key)[1]):  # a fonte já não lista os demais, salvo listagem mais nova
-                nova = self._abrir_listagem(key, se_a_ultima_for=vista)
-                if nova:
-                    self._fechar_listagem(key, nova, vista)
+            if key.court == 'cvm' and aberta:  # 0112: a listagem conta o processo, não a data; menção só se lê
+                self._admitir_capturas_lote(connector, [response for _candidate, response in todos])
+                if not self._indexar_listados(key, connector, [c for c, _ in todos], vista, aberta,
+                                              {id(c): r for c, r in todos}, completa=listagem['completa']):
+                    if (evidence or {}).get('motivo') == 'OBTENCAO_EM_CAMINHO_VETADO':  # 0106
+                        return status, evidence
+                    return self._sem_unicidade(key, judgment_date, 'julgado_listado_nao_lido')
+                if todos:
+                    return self._evidencia_apos_listagem(key, judgment_date)
             if cand is None:
                 negative = getattr(connector,'last_not_found_response',None)
                 if key.court == 'stf' and negative is not None:
@@ -3917,13 +3928,6 @@ class Verifica:
                 return status, evidence
             if key.court == "cvm":  # todas as capturas correspondentes antes da 1ª decisão; conflito = indisponível
                 self._admitir_capturas_lote(connector, [response for _candidate, response in todos])
-            if key.court == "cvm" and len(todos) > 1:  # 0112: a listagem conta o processo, não a data
-                if not self._indexar_listados(key, connector, [c for c, _ in todos], vista,
-                                              {id(c): r for c, r in todos}):
-                    if (evidence or {}).get('motivo') == 'OBTENCAO_EM_CAMINHO_VETADO':  # 0106
-                        return status, evidence
-                    return self._sem_unicidade(key, judgment_date, 'julgado_listado_nao_lido')
-                return self._evidencia_apos_listagem(key, judgment_date)
             indexed = self._index_candidate_juris(connector, cand, captured_response=resp)
             if not indexed or not indexed.get("capture_id"):
                 return "indisponivel", evidence
@@ -3931,6 +3935,11 @@ class Verifica:
             if listagem.get("documento") is not None and not (
                     str(cand.key) == str(listagem["documento"]) == str(parsed.official_id)):
                 listagem["official_id"] = None  # listado, candidato e parser divergem: nenhuma prova
+            if (vista and listagem.get('completa') and listagem.get('total') == 1
+                    and self._estado_listagem(key)[1]):  # o único listado está gravado, salvo listagem mais nova
+                nova = self._abrir_listagem(key, se_a_ultima_for=vista)
+                if nova:
+                    self._fechar_listagem(key, nova, vista)
             return self._evidencia_apos_listagem(key, judgment_date)
         except Unavailable as exc:
             if (evidence or {}).get('motivo') == 'OBTENCAO_EM_CAMINHO_VETADO':  # 0106: a decisão vetada vem antes de qualquer falha
@@ -3943,10 +3952,11 @@ class Verifica:
                 return status, evidence
             return 'indisponivel', {**(evidence or {}), 'motivo':type(exc).__name__}
 
-    def _indexar_listados(self, key, connector, cands, vista: str | None, respostas: dict | None = None) -> bool:
+    def _indexar_listados(self, key, connector, cands, vista: str | None, aberta: str, respostas: dict | None = None,
+                          *, completa: bool = True) -> bool:
         """Julgados que a fonte listou para a mesma chave: lidos todos antes de gravar o primeiro. `False` se algum não
-        foi obtido, lido ou gravado: o que restasse no acervo não provaria a unicidade (decisão 0112)."""
-        aberta = self._abrir_listagem(key)
+        foi obtido, lido ou gravado: o que restasse no acervo não provaria a unicidade (decisão 0112). Listagem não
+        `completa` fica aberta."""
         try:
             lidos = []
             for cand in cands:
@@ -3969,7 +3979,7 @@ class Verifica:
                 presentes |= {r["official_id"] for r in self._excedentes_unicidade(key, []) if not self._decisao_vetada(r["id"])}
             if (len(oficiais) == len(lidos) and oficiais <= presentes
                     and all(item and item.get("capture_id") for item in gravados)):
-                return self._fechar_listagem(key, aberta, vista)
+                return not completa or self._fechar_listagem(key, aberta, vista)
         except Exception:  # noqa: BLE001,S110 (qualquer causa: o item listado não foi lido ou gravado)
             pass
         self._abrir_listagem(key, se_a_ultima_nao_for=aberta)  # outra, fechada durante a leitura, não encobre a falha

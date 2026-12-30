@@ -84,9 +84,10 @@ def test_recoleta_e_precedencias(tmp_path, monkeypatch, caso, prova_antes, via):
             assert ident["status"] == "unavailable", ident
         elif caso == "24":
             assert ident["reason_code"] == "OBTENCAO_EM_CAMINHO_VETADO", ident
-        elif caso == "20":
-            assert ident["reason_code"] == "PROCESSO_CONFIRMADO_MAIS_DE_UM_REGISTRO", ident
-            assert len(ident["evidence"]) == 2
+        elif caso == "20":  # listagem com mais de um item e sem completude: a confirmação espera (0112, adendo)
+            assert (ident["status"], ident["reason_code"]) == ("unknown", "UNICIDADE_NAO_DEMONSTRADA"), ident
+            assert not ident.get("evidence")
+            assert {r["official_id"] for r in ident["julgados_locais"]} == {"doc-1", "doc-2"}
             assert "doc-3" not in json.dumps(ident)
         else:
             assert (ident["status"], ident["reason_code"]) == ("unknown", "UNICIDADE_NAO_DEMONSTRADA"), ident

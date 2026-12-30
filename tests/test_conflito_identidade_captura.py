@@ -7,7 +7,7 @@ import hashlib
 import pytest
 
 from freoa_verifica.citation import DecisionKey
-from freoa_verifica.connectors.base import Candidate, ParsedDecision, Unavailable
+from freoa_verifica.connectors.base import Candidate, CandidateList, ParsedDecision, Unavailable
 from freoa_verifica.service import Verifica
 from freoa_verifica.store import repo
 from freoa_verifica.transport import Response
@@ -28,7 +28,8 @@ class _Cvm:
     hosts = frozenset({"conteudo.cvm.gov.br"})
 
     def search(self, q, limite=10, **filtros):
-        return [Candidate(self.id, f"d{n}", f"julgado {n}", _resp(n).url, metadata={}) for n in (1, 2)]
+        achados = [Candidate(self.id, f"d{n}", f"julgado {n}", _resp(n).url, metadata={}) for n in (1, 2)]
+        return CandidateList(achados, total=2, total_exato=True)  # como o conector: o portal declara o total
 
     def fetch(self, cand):
         return _resp(int(cand.key[1:]))

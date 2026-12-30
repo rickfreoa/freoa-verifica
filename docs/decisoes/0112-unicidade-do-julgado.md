@@ -66,28 +66,34 @@ Três defeitos vizinhos, revelados pela mesma reprodução:
 
 ## Adendo de 29/12/2026: item listado e não lido
 
-No TCU, no STJ e na CVM, quando a fonte lista mais de um julgado para a mesma chave, o item que não se obtém, não se lê ou não
+No TCU, no STJ e na CVM, quando a fonte lista mais de um item para a mesma chave, o item que não se obtém, não se lê ou não
 se grava impede a prova de unicidade, e a resposta é `unknown`/`UNICIDADE_NAO_DEMONSTRADA`, com ou sem data na citação
-(a obtenção vetada da 0106 prevalece). Todos são lidos antes de se gravar o primeiro. A listagem com mais de um julgado
-abre-se na `meta` (`listagem_multipla:…`, só acréscimo) antes da leitura e só se fecha (`fecho_listagem_multipla:…`)
-quando todos estão entre os julgados que a unicidade da chave conta (0151), com captura, distintos e não vetados.
+(a obtenção vetada da 0106 prevalece). A regra é uma só para os três: a listagem abre-se na `meta` (`listagem_multipla:…`,
+só acréscimo) assim que a fonte devolve mais de um item, antes de qualquer leitura, filtro por data ou exame de
+completude, e só se fecha (`fecho_listagem_multipla:…`) quando todos foram lidos e os julgados estão entre os que a
+unicidade da chave conta (0151), com captura, distintos e não vetados. Todos são lidos antes de se gravar o primeiro.
+Listagem que a fonte não declara completa abre e não fecha; os espelhos ocultos por veto contam como listados.
 Enquanto a última está aberta, nada se confirma pelo acervo: nem um julgado sozinho, pela data ou por prova anterior,
-nem os que entraram, como mais de um registro. Se a fonte passa a listar um só, abre-se e fecha-se outra.
+nem os que entraram, como mais de um registro. Se a fonte passa a listar um só, abre-se e fecha-se outra, depois de ele
+ser lido e gravado.
 
 Entre chamadas simultâneas prevalece a dúvida: a listagem renova-se antes de gravar o lote, nenhuma se fecha enquanto
 houver outra aberta depois que ela começou, a que falha abre mais uma se outra apareceu, e a confirmação relê a última
 depois de ler o acervo e a prova. A consulta seguinte resolve. A resposta dada antes de a outra chamada registrar a
 falha vale pelo acervo de então. No TCU, a listagem é por colegiado, quando citado, porque ele individualiza o acórdão.
 
-Na CVM, a listagem é a busca do portal pelo número, e os julgados do processo nela lidos contam todos, de qualquer
-data: a chave não distingue a data, e uma listagem só de outra data não fecharia a que ficou aberta. Havendo mais de um,
-todos se gravam, mesmo que a citação tenha data, e um que falhe impede também a confirmação datada dos demais. A falha
-de leitura ali interrompe a busca antes de qualquer gravação e conserva `unavailable`.
+Na CVM, a listagem é a busca do portal pelo número. Todos os itens dela se leem, também o que só menciona o número, que
+não se grava como julgado do processo. Os julgados do processo contam todos, de qualquer data: a chave não distingue a
+data, e uma listagem só de outra data não fecharia a que ficou aberta. Havendo mais de um item, todos os julgados do
+processo se gravam, mesmo que a citação tenha data, e um que falhe impede também a confirmação datada dos demais. A
+falha de leitura ali interrompe a busca antes de qualquer gravação e conserva `unavailable`.
 
 Falha da própria listagem, ou de um único item listado, conserva `unavailable`. Limites: o registro não acompanha o
 snapshot, e o lote parcial restaurado em outro acervo volta a responder pela data; acervo povoado sem que a fonte tenha
 sido consultada pela chave não tem listagem a conferir; julgado guardado antes com outra classe ou outro número, ou que
-segue vetado depois de lido, mantém a listagem aberta, e a resposta segue `unknown`.
+segue vetado depois de lido, e listagem que a fonte não declara completa, mantêm a listagem aberta, e a resposta segue
+`unknown`; sem poder escrever no banco, a abertura não se registra, a chamada não confirma e a seguinte julga pelo
+acervo que já existia.
 
 ## Limites e questões abertas
 
