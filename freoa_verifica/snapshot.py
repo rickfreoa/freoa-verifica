@@ -463,70 +463,83 @@ def export_snapshot(
     # Alias M5
     legacy_db = destino / "verifica.sqlite3"
 
-    if filtros is not None:
-        try:
-            inventario = construir_banco_recorte(conn, export_db, filtros)
-        except (sqlite3.Error, UnicodeError, ValueError, OSError) as exc:
-            shutil.rmtree(destino)
-            return {"status": "erro", "motivo": "recorte_violado:" + str(exc)}
-        out_conn = snapshot_recorte.abrir(export_db)
-    else:
-        out_conn = connect(export_db)
-        derivados.definir(out_conn, derivados.versao(conn))  # o banco exportado herda a versão da origem
-        out_conn.commit()
-        for t in SNAPSHOT_TABLE_COLUMNS:
+    propria = filtros is None and not conn.in_transaction
+    if propria:
+        conn.execute("BEGIN")
+    try:
+        if filtros is not None:
             try:
-                out_conn.execute(f"DELETE FROM {t}")
-            except sqlite3.Error:
-                pass
-        out_conn.commit()
+                inventario = construir_banco_recorte(conn, export_db, filtros)
+            except (sqlite3.Error, UnicodeError, ValueError, OSError) as exc:
+                shutil.rmtree(destino)
+                return {"status": "erro", "motivo": "recorte_violado:" + str(exc)}
+            out_conn = snapshot_recorte.abrir(export_db)
+        else:
+            out_conn = connect(export_db)
+            derivados.definir(out_conn, derivados.versao(conn))  # o banco exportado herda a versão da origem
+            out_conn.executemany("INSERT INTO meta(key,value) VALUES (?,?)", conn.execute(
+                "SELECT m.key,m.value FROM meta m JOIN "
+                "(SELECT MAX(key) AS k FROM meta WHERE key GLOB 'listagem_multipla:*' "
+                "GROUP BY substr(key,1,instr(key,'@'))) u ON m.key=u.k "
+                "WHERE NOT EXISTS (SELECT 1 FROM meta f WHERE f.key='fecho_' || m.key)"))
+            out_conn.commit()
+            for t in SNAPSHOT_TABLE_COLUMNS:
+                try:
+                    out_conn.execute(f"DELETE FROM {t}")
+                except sqlite3.Error:
+                    pass
+            out_conn.commit()
 
-        inventario: dict[str, list[str]] = {}
-        for t, wanted_cols in SNAPSHOT_TABLE_COLUMNS.items():
-            if filtros is not None and t not in filtros:
-                continue
-            existing = {
-                r[1]: r[0]
-                for r in conn.execute(f"PRAGMA table_info({t})").fetchall()
-            }
-            cols = [c for c in wanted_cols if c in existing]
-            inventario[t] = cols
-            if not cols:
-                continue
-            col_list = ", ".join(cols)
-            where = " WHERE " + filtros[t] if filtros is not None else ""
-            rows = conn.execute(f"SELECT {col_list} FROM {t}{where}").fetchall()
-            if not rows:
-                continue
-            placeholders = ",".join(["?"] * len(cols))
-            out_conn.executemany(
-                f"INSERT OR IGNORE INTO {t}({col_list}) VALUES ({placeholders})",
-                [tuple(row) for row in rows],
-            )
-        from freoa_verifica.store.repo import rebuild_decision_index
+            inventario: dict[str, list[str]] = {}
+            for t, wanted_cols in SNAPSHOT_TABLE_COLUMNS.items():
+                if filtros is not None and t not in filtros:
+                    continue
+                existing = {
+                    r[1]: r[0]
+                    for r in conn.execute(f"PRAGMA table_info({t})").fetchall()
+                }
+                cols = [c for c in wanted_cols if c in existing]
+                inventario[t] = cols
+                if not cols:
+                    continue
+                col_list = ", ".join(cols)
+                where = " WHERE " + filtros[t] if filtros is not None else ""
+                rows = conn.execute(f"SELECT {col_list} FROM {t}{where}").fetchall()
+                if not rows:
+                    continue
+                placeholders = ",".join(["?"] * len(cols))
+                out_conn.executemany(
+                    f"INSERT OR IGNORE INTO {t}({col_list}) VALUES ({placeholders})",
+                    [tuple(row) for row in rows],
+                )
+            from freoa_verifica.store.repo import rebuild_decision_index
 
-        # 0106: recalcular as marcas sobre os recibos copiados, inclusive no recorte.
-        from importlib import import_module
-        import_module("freoa_verifica.store.migrations.022_caminho_vetado").marcar_recibos(out_conn)
-        _restore_stj_ementas(out_conn, home)
-        rebuild_decision_index(out_conn)
-        out_conn.commit()
+            # 0106: recalcular as marcas sobre os recibos copiados, inclusive no recorte.
+            from importlib import import_module
+            import_module("freoa_verifica.store.migrations.022_caminho_vetado").marcar_recibos(out_conn)
+            _restore_stj_ementas(out_conn, home)
+            rebuild_decision_index(out_conn)
+            out_conn.commit()
 
-    dados_conn = out_conn if filtros is not None else conn
+        dados_conn = out_conn if filtros is not None else conn
 
-    # Blobs: se total > 1,5 GB, só texto extraído + hash + URL
-    hashes = [
-        r[0] for r in dados_conn.execute("SELECT DISTINCT sha256 FROM capture").fetchall()
-    ]
-    total_size = 0
-    sizes: dict[str, int] = {}
-    for h in hashes:
-        row = dados_conn.execute(
-            "SELECT size FROM capture WHERE sha256=? LIMIT 1", (h,)
-        ).fetchone()
-        sz = int(row[0]) if row and row[0] is not None else 0
-        sizes[h] = sz
-        total_size += sz
+        # Blobs: se total > 1,5 GB, só texto extraído + hash + URL
+        hashes = [
+            r[0] for r in dados_conn.execute("SELECT DISTINCT sha256 FROM capture").fetchall()
+        ]
+        total_size = 0
+        sizes: dict[str, int] = {}
+        for h in hashes:
+            row = dados_conn.execute(
+                "SELECT size FROM capture WHERE sha256=? LIMIT 1", (h,)
+            ).fetchone()
+            sz = int(row[0]) if row and row[0] is not None else 0
+            sizes[h] = sz
+            total_size += sz
+
+    finally:
+        if propria:
+            conn.rollback()
 
     blobs_completos = total_size <= BLOB_SIZE_LIMIT
     blob_dir = destino / "blobs"
@@ -868,6 +881,10 @@ def _merge_attach(live_db: Path, snap_db: Path) -> list:
         # C6: snapshot de derivados mais novos substitui os modelos locais.
         substituir = (snap_dv or 0) > (local_dv or 0)
         substituidas: list[str] = []
+        from freoa_verifica.service import Verifica
+        for (chave,) in conn.execute(
+                "SELECT DISTINCT substr(key,1,instr(key,'@')) FROM snap.meta WHERE key GLOB 'listagem_multipla:*'"):
+            Verifica._abrir_listagem_chave(conn, chave)
         for table, columns in SNAPSHOT_TABLE_COLUMNS.items():
             no_snap = {r[1] for r in conn.execute(f"PRAGMA snap.table_info({table})")}
             columns = tuple(c for c in columns if c in no_snap)  # snapshot anterior a uma migração aditiva

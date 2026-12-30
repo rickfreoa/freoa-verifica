@@ -12,7 +12,7 @@ from freoa_verifica.parsers.model import Issue, ParsedDocument
 from freoa_verifica.parsers.sentinel import run_sentinels
 
 DEFAULT_BASE = "https://www.planalto.gov.br/ccivil_03/leis/"
-PARSER_VERSION = "1.2.15"  # 0161: epígrafe sob o cabeçalho institucional de 2023.
+PARSER_VERSION = "1.2.16"  # 0167: cabeçalho institucional em três blocos consecutivos.
 
 
 def parse_planalto(

@@ -35,10 +35,30 @@ def epigrafe_propria(linhas, *, exigir_data=False):
     """Primeiro parágrafo elegível; somente uma continuação estrita de data."""
     linhas = iter(linhas)
     cabecalhos = {_normalizar_cabecalho(c) for c in _CABECALHOS_EPIGRAFE}
+    inteiro_consumido = False
     for linha in linhas:
         titulo = re.sub(r'\s+', ' ', linha).strip()
-        if titulo and _normalizar_cabecalho(titulo) not in cabecalhos:
-            break
+        if not titulo:
+            continue
+        normalizado = _normalizar_cabecalho(titulo)
+        if normalizado in cabecalhos:
+            inteiro_consumido = True
+            continue
+        # 0167: exatamente três blocos consecutivos, como nas capturas 0166.
+        # A CVM não é elegível; um prefixo sozinho nunca autoriza o salto.
+        partidos = {c for c in cabecalhos if c.startswith('presidencia da republica ')}
+        if not inteiro_consumido and any(c.startswith(normalizado + ' ') for c in partidos):
+            pecas = [titulo]
+            for _ in range(2):
+                peca = re.sub(r'\s+', ' ', next(linhas, '')).strip()
+                if not peca:
+                    return ''
+                pecas.append(peca)
+            if _normalizar_cabecalho(' '.join(pecas)) not in partidos:
+                return ''
+            # Depois do partido, o próximo bloco não vazio já é o candidato.
+            titulo = next((re.sub(r'\s+', ' ', p).strip() for p in linhas if p.strip()), '')
+        break
     else:
         return ''
     for prefixo in _PREFIXOS_EPIGRAFE:

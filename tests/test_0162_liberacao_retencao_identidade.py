@@ -13,8 +13,8 @@ from tests.test_carga import ambiente, carga  # noqa: F401
 from tests.test_carga import capturar, executar, marcas, proibido, semear
 
 ANTES = "2026-12-26T00:00:00+00:00"
-CORTE = "2026-12-27T03:00:00+00:00"
-AGORA = datetime(2026, 12, 28, tzinfo=timezone.utc)
+CORTE = "2026-12-28T12:00:00+00:00"
+AGORA = datetime(2026, 12, 29, tzinfo=timezone.utc)
 MOTIVO = "identidade_nao_declarada"
 
 
@@ -77,7 +77,7 @@ def test_t2_captura_normal(carga, ambiente, monkeypatch):
     assert chamadas == ["carga", "carga"]
 
 
-@pytest.mark.parametrize("data", [CORTE, "2026-12-28T00:00:00+00:00", "2026-12-27T00:00:00-03:00"])
+@pytest.mark.parametrize("data", [CORTE, "2026-12-29T00:00:00+00:00", "2026-12-28T09:00:00-03:00"])
 def test_t3_corte(carga, ambiente, data):
     reter(ambiente, data=data)
     assert not liberar(carga, ambiente, limite=0).retencoes_liberadas

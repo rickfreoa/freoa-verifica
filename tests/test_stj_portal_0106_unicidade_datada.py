@@ -494,7 +494,8 @@ def _estado_com_espelho_oculto_so_no_indice(tmp_path, monkeypatch, politica, a, 
 
 VARIANTES_ESPELHO_OCULTO = {
     "mesma_data": ({}, "unknown"), "data_nula": ({"dataDecisao": None}, "unknown"),
-    "data_diferente": ({"dataDecisao": "20200105"}, "verified"), "uf_incompativel": ({"siglaUF": "RJ"}, "verified"),
+    # Adendo de 29/12/2026 à 0112: os espelhos ocultos contam como listados.
+    "data_diferente": ({"dataDecisao": "20200105"}, "unknown"), "uf_incompativel": ({"siglaUF": "RJ"}, "unknown"),
 }
 
 

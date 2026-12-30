@@ -35,7 +35,7 @@ class RelatorioCarga:
     retencoes_liberadas: tuple[str, ...] = ()
 
 
-CORTE_0162 = "2026-12-27T03:00:00+00:00"
+CORTE_0162 = "2026-12-28T12:00:00+00:00"
 
 
 def liberar_retencoes_identidade(conn, home, decisao, *, agora=None):

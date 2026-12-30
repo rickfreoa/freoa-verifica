@@ -64,6 +64,51 @@ Três defeitos vizinhos, revelados pela mesma reprodução:
    canônica do ato, e a citação com a data antiga sairia `verified` com registro e MAC válidos (relato de
    Estevão). O conteúdo do instante continua julgado na leitura e no snapshot (IL.3-c).
 
+## Adendo de 29/12/2026: item listado e não lido
+
+No TCU, no STJ e na CVM, quando a fonte lista mais de um item para a mesma chave, o item que não se obtém, não se lê ou não
+se grava impede a prova de unicidade, e a resposta é `unknown`/`UNICIDADE_NAO_DEMONSTRADA`, com ou sem data na citação
+(a obtenção vetada da 0106 prevalece). A regra é uma só para os três: a listagem abre-se na `meta` (`listagem_multipla:…`,
+só acréscimo) assim que a fonte devolve mais de um item, antes de qualquer leitura, filtro por data ou exame de
+completude, e só se fecha (`fecho_listagem_multipla:…`) quando todos foram lidos e os julgados estão entre os que a
+unicidade da chave conta (0151), com captura, distintos e não vetados. Todos são lidos antes de se gravar o primeiro.
+Listagem que a fonte não declara completa abre e não fecha; os espelhos ocultos por veto contam como listados.
+Enquanto a última está aberta, nada se confirma pelo acervo: nem um julgado sozinho, pela data ou por prova anterior,
+nem os que entraram, como mais de um registro. Se a fonte passa a listar um só, abre-se e fecha-se outra, depois de ele
+ser lido e gravado.
+
+Entre chamadas simultâneas prevalece a dúvida: a listagem renova-se antes de gravar o lote, nenhuma se fecha enquanto
+houver outra aberta depois que ela começou, a que falha abre mais uma se outra apareceu, e a confirmação relê a última
+depois de ler o acervo e a prova. A consulta seguinte resolve. A resposta dada antes de a outra chamada registrar a
+falha vale pelo acervo de então. No TCU, a listagem é por colegiado, quando citado, porque ele individualiza o acórdão.
+
+Na CVM, a listagem é a busca do portal pelo número. Todos os itens dela se leem, também o que só menciona o número, que
+não se grava como julgado do processo. Os julgados do processo contam todos, de qualquer data: a chave não distingue a
+data, e uma listagem só de outra data não fecharia a que ficou aberta. Havendo mais de um item, todos os julgados do
+processo se gravam, mesmo que a citação tenha data, e um que falhe impede também a confirmação datada dos demais. A
+falha de leitura ali interrompe a busca antes de qualquer gravação e conserva `unavailable`.
+
+A listagem aberta acompanha o snapshot integral (`export_snapshot`, sem `filtros`): para cada chave cuja última
+listagem está aberta, exporta-se essa abertura na `meta`, sem fechos nem listagens fechadas. Na instalação, cada chave
+com abertura no pacote recebe uma listagem nova, com o número seguinte ao último do destino e a mesma expressão de
+`_abrir_listagem`, antes da publicação dos julgados ou na mesma transação. A instalação nunca grava fecho; a listagem
+aberta no destino continua aberta, qualquer que seja o pacote. A confirmação pelo acervo, com ou sem data, offline ou
+online, por prova anterior ou por registro único, espera a consulta normal à fonte, a leitura e a gravação de todos
+os listados. O recorte oficial (`construir_banco_recorte` e `snapshot_recorte.py`) permanece inalterado.
+Na exportação integral, o registro das listagens abertas e todas as tabelas de `SNAPSHOT_TABLE_COLUMNS` são lidos
+da origem numa mesma visão do SQLite, correspondente a um único instante gravado, de modo que a escrita de outra
+conexão durante a exportação entra inteira ou não entra.
+
+No STJ, um espelho visível e um oculto por veto mantêm `unknown`/`UNICIDADE_NAO_DEMONSTRADA`, inclusive na citação
+datada. É recusa deliberada em excesso, a rever na 1.4.1.
+
+Falha da própria listagem, ou de um único item listado, conserva `unavailable`. Limites: pacote exportado por versão
+anterior não traz o registro de abertura; acervo povoado sem que a fonte tenha sido consultada pela chave não tem
+listagem a conferir; julgado guardado antes com outra classe ou outro número, ou que
+segue vetado depois de lido, e listagem que a fonte não declara completa, mantêm a listagem aberta, e a resposta segue
+`unknown`; sem poder escrever no banco, a abertura não se registra, a chamada não confirma e a seguinte julga pelo
+acervo que já existia.
+
 ## Limites e questões abertas
 
 - HC, MS, Rcl e AI também existem nos dois tribunais e continuam atribuídos ao tribunal da classe-base quando a
