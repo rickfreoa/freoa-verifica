@@ -1,4 +1,4 @@
-# XXXX — Seleção de captura considera só recibo de tipo válido
+# 0168 — Seleção de captura considera só recibo de tipo válido
 
 Complemento da decisão 0112, item 8. Numeração reservada ao supervisor.
 
