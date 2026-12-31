@@ -62,3 +62,5 @@ A 0152 está reservada à recusa do STF. O colaborador externo continua a escrev
 o mantenedor numera antes do merge, a partir da 0153, porque `tests/test_numeracao_decisoes.py` recusa arquivo sem número.
 
 `scripts/conferir_numeracao_decisoes.py` falha enquanto sobrar `XXXX` fora da lista fechada; é passo do rito de release.
+
+Em 31/12/2026, as remissões da 0151 em `freoa_verifica/service.py` (`L menos S` e a data que individualiza) e a de `freoa_verifica/citation.py` (`_indexar_ambito_normativo`, 0169) foram trocadas pelos números respectivos.
