@@ -499,7 +499,7 @@ _SIGLA_AMBITO = re.compile(
 
 
 def _indexar_ambito_normativo(text: str) -> tuple[list[int], list[int]]:
-    """Índices ordenados de inícios lexicais e posições de ligação das siglas (XXXX)."""
+    """Índices ordenados de inícios lexicais e posições de ligação das siglas (0169)."""
     starts = [m.start() for m in _LEXICO_AMBITO.finditer(text)]
     positions = []
     for match in _SIGLA_AMBITO.finditer(text):

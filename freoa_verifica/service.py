@@ -3560,7 +3560,7 @@ class Verifica:
         return [r for r in rows if r not in vetadas], vetadas
 
     def _excedentes_unicidade(self, key, selecionadas):
-        """L menos S (XXXX): só nega unicidade; nunca seleciona evidência. UF não exclui de L."""
+        """L menos S (0151): só nega unicidade; nunca seleciona evidência. UF não exclui de L."""
         from .citation import _DECISION_CLASSES, classe_chave
 
         if not self._exige_prova_unicidade(key, None):
@@ -3606,7 +3606,7 @@ class Verifica:
             return "nao_confirmado_no_acervo", {**self._decision_coverage(key.court),
                                                 **({"motivo": "OBTENCAO_EM_CAMINHO_VETADO"} if vetadas else {})}, []
         if judgment_date and len(rows) == 1 and self._exige_prova_unicidade(key, None):
-            # XXXX: a data só individualiza se nenhum excedente de L tem data igual ou indeterminável.
+            # 0151: a data só individualiza se nenhum excedente de L tem data igual ou indeterminável.
             # Inclui vetados e UF divergente, sem expor o vetado; conserva também a checagem do índice (0106 × 0112).
             colide = any(not data_iso_valida(v["judgment_date"]) or data_iso_valida(v["judgment_date"]) == judgment_date
                          for v in self._excedentes_unicidade(key, rows))
