@@ -71,6 +71,44 @@ def test_toda_ferramenta_tem_descricao_com_estados_ou_uso(exposto):
     assert "CVM" in tools["buscar_normas_cvm"] and "BCB" in tools["buscar_normas_bcb"]
 
 
+def test_busca_lexical_orienta_a_consulta_e_a_reformulacao(exposto):
+    """#222: quem escreve a consulta é o modelo; sem esta orientação ele repete a pergunta do usuário e a lista sai vazia."""
+    instr, tools, _ = exposto
+    for texto in (instr, tools["buscar_legislacao"], tools["pesquisar_jurisprudencia"]):
+        t = " ".join(texto.split())
+        assert "lexical" in t and "termos prováveis" in t and "não com a pergunta do usuário" in t
+        assert "Lista vazia" in t
+
+
+ORIENTACAO = {
+    # frases inteiras: um marcador solto continua presente num texto que manda o contrário
+    None: (
+        "A busca é lexical: compara palavras, não sentido. Escreva a consulta com os termos prováveis da lei ou da "
+        "ementa, não com a pergunta do usuário.",
+        "Lista vazia ou sem o documento esperado pede nova formulação.",
+    ),
+    "buscar_legislacao": (
+        "Busca lexical, não semântica: escreva `q` com os termos prováveis do texto legal, não com a pergunta do "
+        "usuário",
+        "Lista vazia ou sem o dispositivo esperado: reformule com sinônimos técnicos ou menos termos antes de "
+        "concluir.",
+    ),
+    "pesquisar_jurisprudencia": (
+        "Busca temática é lexical, não semântica: escreva `q` com os termos prováveis da ementa, não com a pergunta "
+        "do usuário.",
+        "Lista vazia ou sem o precedente esperado: reformule com sinônimos técnicos ou menos termos.",
+    ),
+}
+
+
+@pytest.mark.parametrize("ferramenta", ORIENTACAO, ids=lambda f: f or "instrucoes")
+def test_busca_lexical_manda_reformular_com_lista_vazia_ou_sem_o_alvo(exposto, ferramenta):
+    instr, tools, _ = exposto
+    texto = " ".join((instr if ferramenta is None else tools[ferramenta]).split())
+    for frase in ORIENTACAO[ferramenta]:
+        assert frase in texto
+
+
 def test_listar_fontes_traz_capacidade_recorte_e_tipos(exposto):
     por_id = {f["id"]: f for f in exposto[2]["fontes"]}
     for f in por_id.values():

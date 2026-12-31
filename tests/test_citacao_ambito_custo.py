@@ -1,4 +1,5 @@
 """Crescimento do índice de âmbito em entradas sintéticas."""
+import gc
 import time
 
 import pytest
@@ -12,9 +13,16 @@ def medir(texto, spans):
     for _ in range(5):
         cites = [citation.Citation("norma", texto[a:b], (a, b), WorkKey("federal", "lei", "1", 2001))
                  for a, b in spans]
-        inicio = time.process_time()
-        citation._aplicar_ambito_normativo(texto, cites)
-        amostras.append(time.process_time() - inicio)
+        # sem a coleta de lixo: a completa custa o tamanho da memória da suíte (cerca de 0,6 s no CI), não o do texto medido
+        ligada = gc.isenabled()
+        gc.disable()
+        try:
+            inicio = time.process_time()
+            citation._aplicar_ambito_normativo(texto, cites)
+            amostras.append(time.process_time() - inicio)
+        finally:
+            if ligada:
+                gc.enable()
         assert all(c.work is None and "norma_fora_do_ambito_federal" in c.flags for c in cites)
     return sum(amostras)
 

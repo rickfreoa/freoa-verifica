@@ -3,6 +3,7 @@
 Entradas sintéticas.
 """
 
+import gc
 import time
 
 import pytest
@@ -42,10 +43,17 @@ FAMILIAS = {
 def _custo(funcao, monta, n, copias):
     """Medida a frio: texto novo em cada chamada e uma só passagem, sem repetir a mesma entrada."""
     textos = [monta(n) for _ in range(copias)]
-    inicio = time.process_time()
-    for texto in textos:
-        funcao(texto)
-    return time.process_time() - inicio
+    # sem a coleta de lixo: a completa custa o tamanho da memória da suíte (cerca de 0,6 s no CI), não o do texto medido
+    ligada = gc.isenabled()
+    gc.disable()
+    try:
+        inicio = time.process_time()
+        for texto in textos:
+            funcao(texto)
+        return time.process_time() - inicio
+    finally:
+        if ligada:
+            gc.enable()
 
 
 @pytest.mark.parametrize("nome", FAMILIAS)
