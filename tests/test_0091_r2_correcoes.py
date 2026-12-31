@@ -88,10 +88,13 @@ def test_r2_constituicao_republica_brasil_1967():
 
 
 def test_r2_filtro_territorial_nao_elimina_federal_por_texto_posterior():
-    assert parse_one("art. 5 da Constituição de 1988.\nO contrato do Estado de Sao Paulo segue outra regra.").work == CF88
+    # Decisão 0169: o âmbito é declarado pela proximidade.
+    c = parse_one("art. 5 da Constituição de 1988.\nO contrato do Estado de Sao Paulo segue outra regra.")
+    assert c.work is None and c.confidence == "provavel" and "norma_fora_do_ambito_federal" in c.flags
     cites = extract("art. 5 da Constituição de 1988 e art. 1 da Constituição Paulista")
-    fed = [c for c in cites if c.work == CF88 and c.path == "art5"]
-    assert fed
+    fed = [c for c in cites if c.path == "art5"]
+    assert fed and all(c.work is None and c.confidence == "provavel"
+                       and "norma_fora_do_ambito_federal" in c.flags for c in fed)
 
 
 def test_r2_declared_identity_constituicao_1967():

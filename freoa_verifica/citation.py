@@ -428,6 +428,7 @@ def _device_to_paths(
 
 _NUM = r"(\d+(?:\.\d+)*(?:-[\dA-Za-z]+)?)"
 _YEAR = r"(\d{2,4})"
+_AMBITO_ANTES_NUMERO = r"(?:\s+(?:Estadual|Municipal|Distrital)\b)?"
 
 _WORK_PATTERNS: list[tuple[re.Pattern[str], str, str]] = []
 
@@ -475,6 +476,61 @@ _TERRITORIAL_NA_FRASE = re.compile(
     r"|\bCE\s*/\s*[A-Z]{2}\b|\bLei\s+Org[aâ]nica\b|\b(?:a|da)\s+(?:Estadual|Municipal|Distrital)\b",
     re.I,
 )
+
+NORMA_FORA_DO_AMBITO_FEDERAL = "norma_fora_do_ambito_federal"
+_JANELA_AMBITO = 300
+_FAMILIAS_AMBITO = (
+    r"estadual|estaduais|municipal|municipais|distrital|distritais",
+    r"(?:Estado|Município)\s+(?:de|do|da|dos|das)\s+"
+    r"(?!(?:Direito|Defesa|Sítio|Exceção|Emergência|Calamidade|Necessidade|Coisas|Guerra)\b)[^\W\d_]+"
+    r"|(?:deste|desse|neste|nesse|este|esse)\s+(?:Estado|Município)|Distrito\s+Federal",
+    _TERRITORIAL_NA_FRASE.pattern,
+    r"paulista|paulistano|paulistana|mineiro|mineira|fluminense|carioca|gaúcho|gaúcha|baiano|baiana"
+    r"|catarinense|paranaense|pernambucano|pernambucana|cearense|goiano|goiana|capixaba|paraibano|paraibana"
+    r"|potiguar|alagoano|alagoana|sergipano|sergipana|maranhense|piauiense|paraense|amazonense|acreano|acreana"
+    r"|rondoniense|roraimense|amapaense|tocantinense|sul-mato-grossense|mato-grossense|brasiliense",
+    r"Assembleia\s+Legislativa|Câmara\s+Legislativa|Câmara\s+de\s+Vereadores"
+    r"|Prefeito|Prefeita|Prefeitura|Governador|Governadora|Vereador|Vereadora|Vereadores",
+)
+_LEXICO_AMBITO = re.compile(r"\b(?:" + "|".join(_FAMILIAS_AMBITO) + r")\b", re.I)
+_SIGLA_AMBITO = re.compile(
+    r"(?<![^\W_])(?:AC|AL|AP|AM|BA|CE|DF|ES|GO|MA|MT|MS|MG|PA|PB|PR|PE|PI|RJ|RN|RS|RO|RR|SC|SP|SE|TO)(?![^\W_])"
+)
+
+
+def _indexar_ambito_normativo(text: str) -> tuple[list[int], list[int]]:
+    """Índices ordenados de inícios lexicais e posições de ligação das siglas (XXXX)."""
+    starts = [m.start() for m in _LEXICO_AMBITO.finditer(text)]
+    positions = []
+    for match in _SIGLA_AMBITO.finditer(text):
+        p = match.start()
+        while p and text[p - 1].isspace():
+            p -= 1
+        separator = bool(p and text[p - 1] in "-–—/(")
+        if separator:
+            p -= 1
+            while p and text[p - 1].isspace():
+                p -= 1
+        if separator or p < match.start():
+            positions.append(p)
+    return starts, positions
+
+
+def _aplicar_ambito_normativo(text: str, cites: list[Citation]) -> None:
+    """Aplica o âmbito à identidade, preservando superfície, caminho e demais marcas."""
+    starts, positions = _indexar_ambito_normativo(text)
+    for cite in cites:
+        if cite.kind != "norma" or cite.work is None or cite.work.authority != "federal":
+            continue
+        start, end = cite.span
+        i = bisect_left(starts, start - _JANELA_AMBITO)
+        j = bisect_left(positions, start)
+        if ((i < len(starts) and starts[i] < end + _JANELA_AMBITO)
+                or (j < len(positions) and positions[j] <= end)):
+            cite.work = None
+            cite.confidence = "provavel"
+            if NORMA_FORA_DO_AMBITO_FEDERAL not in cite.flags:
+                cite.flags.append(NORMA_FORA_DO_AMBITO_FEDERAL)
 
 
 def _territorial_na_frase(text: str, pos: int) -> bool:
@@ -630,35 +686,35 @@ def _compile_work_patterns() -> None:
     specs: list[tuple[str, str, str]] = [
         # Lei Complementar / LC
         (
-            rf"\b(?:Lei\s+Complementar|LC)\s*(?:n\.?[º°o]?\.?\s*)?{_NUM}"
+            rf"\b(?:Lei\s+Complementar|LC){_AMBITO_ANTES_NUMERO}\s*(?:n\.?[º°o]?\.?\s*)?{_NUM}"
             rf"(?:\s*/\s*{_YEAR}|\s*(?:,\s*)?de\s+\d{{1,2}}\s+de\s+\w+\s+de\s+{_YEAR}|\s*(?:,\s*)?de\s+\d{{1,2}}/\d{{1,2}}/{_YEAR}|\s*(?:,\s*)?de\s+{_YEAR})?",
             "federal",
             "lei_complementar",
         ),
         # Decreto-Lei
         (
-            rf"\bDecreto-Lei\s*(?:n\.?[º°o]?\.?\s*)?{_NUM}"
+            rf"\bDecreto-Lei{_AMBITO_ANTES_NUMERO}\s*(?:n\.?[º°o]?\.?\s*)?{_NUM}"
             rf"(?:\s*/\s*{_YEAR}|\s*(?:,\s*)?de\s+\d{{1,2}}\s+de\s+\w+\s+de\s+{_YEAR}|\s*(?:,\s*)?de\s+\d{{1,2}}/\d{{1,2}}/{_YEAR}|\s*(?:,\s*)?de\s+{_YEAR})?",
             "federal",
             "decreto_lei",
         ),
         # Medida Provisória / MP
         (
-            rf"\b(?:Medida\s+Provis[oó]ria|MP)\s*(?:n\.?[º°o]?\.?\s*)?{_NUM}"
+            rf"\b(?:Medida\s+Provis[oó]ria|MP){_AMBITO_ANTES_NUMERO}\s*(?:n\.?[º°o]?\.?\s*)?{_NUM}"
             rf"(?:\s*/\s*{_YEAR}|\s*(?:,\s*)?de\s+\d{{1,2}}\s+de\s+\w+\s+de\s+{_YEAR}|\s*(?:,\s*)?de\s+\d{{1,2}}/\d{{1,2}}/{_YEAR}|\s*(?:,\s*)?de\s+{_YEAR})?",
             "federal",
             "medida_provisoria",
         ),
         # Decreto (não Decreto-Lei)
         (
-            rf"\bDecreto\s*(?:n\.?[º°o]?\.?\s*)?{_NUM}"
+            rf"\bDecreto{_AMBITO_ANTES_NUMERO}\s*(?:n\.?[º°o]?\.?\s*)?{_NUM}"
             rf"(?:\s*/\s*{_YEAR}|\s*(?:,\s*)?de\s+\d{{1,2}}\s+de\s+\w+\s+de\s+{_YEAR}|\s*(?:,\s*)?de\s+\d{{1,2}}/\d{{1,2}}/{_YEAR}|\s*(?:,\s*)?de\s+{_YEAR})?",
             "federal",
             "decreto",
         ),
         # Lei ordinária
         (
-            rf"\bLei\s*(?:n\.?[º°o]?\.?\s*)?{_NUM}"
+            rf"\bLei{_AMBITO_ANTES_NUMERO}\s*(?:n\.?[º°o]?\.?\s*)?{_NUM}"
             rf"(?:\s*/\s*{_YEAR}|\s*(?:,\s*)?de\s+\d{{1,2}}\s+de\s+\w+\s+de\s+{_YEAR}|\s*(?:,\s*)?de\s+\d{{1,2}}/\d{{1,2}}/{_YEAR}|\s*(?:,\s*)?de\s+{_YEAR})?",
             "federal",
             "lei",
@@ -2144,6 +2200,7 @@ def _verificar_cobertura(text: str, cites: list[Citation], *, inteira: bool = Fa
         if cite.kind == 'norma' and cite.confidence == 'exata' and flags:
             cite.confidence = 'provavel'
             cite.flags.extend(sorted(flags.difference(cite.flags)))
+    _aplicar_ambito_normativo(text, cites)
     return cites
 
 
