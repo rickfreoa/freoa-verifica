@@ -27,7 +27,7 @@ from freoa_verifica.aliases import WorkKey
 from freoa_verifica.authority import RULES_VERSION as AUTHORITY_RULES_VERSION
 from freoa_verifica.authority import as_dict as authority_as_dict
 from freoa_verifica.authority import classify_authority
-from freoa_verifica.citation import Citation, extract, parse_one
+from freoa_verifica.citation import Citation, NORMA_FORA_DO_AMBITO_FEDERAL, extract, parse_one
 from freoa_verifica.contrato import CONTRATO_VERSAO
 from freoa_verifica.courts import normalize_court
 from freoa_verifica.search import buscar_and_or, consulta_fts, normalize_fts_query
@@ -2010,6 +2010,8 @@ class Verifica:
         }
         if cite is None:
             return out
+        if NORMA_FORA_DO_AMBITO_FEDERAL in cite.flags:
+            return {**out, **self._so_conferencia(cite, citacao)}
         if "dispositivo_invalido" in cite.flags:
             out["identity"] = {"status": "not_found", "reason_code": "formato_invalido"}
             return out
@@ -2791,6 +2793,8 @@ class Verifica:
 
     def _historico_dispositivo(self, citacao: str, *, urn: str | None = None) -> dict[str, Any]:
         cite = parse_one(citacao)
+        if cite is not None and NORMA_FORA_DO_AMBITO_FEDERAL in cite.flags:
+            return self._so_conferencia(cite, citacao)
         if cite is None or cite.work is None or not cite.path:
             return {"status": "formato_invalido", "citacao": citacao}
         if (pend := self._so_conferencia(cite, citacao)) is not None:
@@ -3095,6 +3099,11 @@ class Verifica:
 
     def _so_conferencia(self, cite: Citation | None, citacao: str) -> dict[str, Any] | None:
         """Consumidores diretos (resolver/obter/histórico): associação provável não decide identidade nem vigência."""
+        if cite is not None and NORMA_FORA_DO_AMBITO_FEDERAL in cite.flags:
+            return {"status": "unknown", "citacao": citacao, "motivo": NORMA_FORA_DO_AMBITO_FEDERAL,
+                    "identity": {"status": "unknown", "reason_code": NORMA_FORA_DO_AMBITO_FEDERAL},
+                    "text": {"status": "not_assessed", "reason_code": NORMA_FORA_DO_AMBITO_FEDERAL},
+                    "temporal": {"status": "not_assessed", "reason_code": NORMA_FORA_DO_AMBITO_FEDERAL}}
         if cite is None or cite.work is None:
             return None
         self._promover_sem_ano(cite)
@@ -3189,6 +3198,9 @@ class Verifica:
             out["identity"] = {"status": "unknown", "reason_code": "ASSOCIACAO_REQUER_CONFERENCIA"}
             out["text"] = {"status": "not_assessed", "reason_code": "ASSOCIACAO_REQUER_CONFERENCIA"}
             out["temporal"] = {"status": "unknown", "reason_code": "ASSOCIACAO_REQUER_CONFERENCIA"}
+        if cite is not None and NORMA_FORA_DO_AMBITO_FEDERAL in cite.flags:
+            for dim, status in (("identity", "unknown"), ("text", "not_assessed"), ("temporal", "not_assessed")):
+                out[dim] = {"status": status, "reason_code": NORMA_FORA_DO_AMBITO_FEDERAL}
         # C1 (0075, §2, itens 1, 5 e 6): guarda histórica na saída, defesa em profundidade da guarda da situação.
         _guarda_historica(out, data)
         if (cite is not None and cite.work is not None and _historica(data)
@@ -3432,6 +3444,11 @@ class Verifica:
                                         cite, cite.raw, trecho, data, "literal", em_texto=True)
                 if verif["identity"].get("status") != "verified" and status in ("encontrada", "processo_confirmado"):
                     status = "indisponivel"  # a autenticação da evidência rebaixou a identidade
+            elif NORMA_FORA_DO_AMBITO_FEDERAL in cite.flags:
+                verif = self._finalizar({
+                    **self._so_conferencia(cite, cite.raw),
+                    "citation": _citation_to_dict(cite), "proposicao": None, "run_id": None,
+                }, cite, cite.raw, trecho, data, "literal", em_texto=True)
             elif cite.work is None and cite.decision is None:
                 status = "formato_invalido"
             else:

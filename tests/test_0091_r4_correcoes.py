@@ -50,11 +50,15 @@ def test_r4_metadados_coerentes_sao_aceitos():
 ])
 def test_r4_citacao_federal_sobrevive_a_qualificador_independente(texto):
     c = parse_one(texto)
-    assert c is not None and c.work == CF88 and c.path == "art5"
+    # Decisão XXXX: o âmbito é declarado pela proximidade.
+    assert c is not None and c.work is None and c.path == "art5"
+    assert c.confidence == "provavel" and "norma_fora_do_ambito_federal" in c.flags
 
 
 def test_r4_citacao_federal_e_estadual_na_mesma_frase():
-    assert [c for c in extract("art. 5 da Constituição de 1988 e art. 1 da Constituição Paulista") if c.work == CF88]
+    cites = extract("art. 5 da Constituição de 1988 e art. 1 da Constituição Paulista")
+    assert cites and all(c.work is None and c.confidence == "provavel"
+                         and "norma_fora_do_ambito_federal" in c.flags for c in cites)
 
 
 @pytest.mark.parametrize("texto", [

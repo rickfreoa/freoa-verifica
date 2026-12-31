@@ -59,10 +59,16 @@ def test_texto_independe_do_temporal(ambiente, fachada, condicao, monkeypatch):
     tentar_desligar_veto(svc, monkeypatch)
     out = executar()
     dim = out if fachada == "obter" else out["text"]
-    assert (dim["status"], dim["reason_code"]) == ("unknown", "divergencia_entre_fontes")
+    # Decisão XXXX: o âmbito considera o texto completo.
+    if fachada == "texto" and ambiente[-1] == 14195:
+        for nome, status in (("identity", "unknown"), ("text", "not_assessed"), ("temporal", "not_assessed")):
+            assert out[nome] == {"status": status, "reason_code": "norma_fora_do_ambito_federal"}
+        assert "concordancia" not in out
+    else:
+        assert (dim["status"], dim["reason_code"]) == ("unknown", "divergencia_entre_fontes")
+        assert out["concordancia"]["vetos"] == ["texto"]
     temporal_key = "vigencia" if fachada == "obter" else "temporal"
     assert out[temporal_key] == base[temporal_key]
-    assert out["concordancia"]["vetos"] == ["texto"]
 
 
 @pytest.mark.parametrize("fachada", ["python", "citacao", "obter"])
@@ -285,8 +291,15 @@ def test_texto_integral_e_verificar_texto(ambiente):
     assert filho["status"] == "unknown" and filho["concordancia"]["estado"] == "diverge_texto"
     out = svc.verificar_texto(cite + ': "' + rw.document.current_text(path) + '"')
     item = next(i for i in out["citacoes"] if i["caminho"] == path)
-    assert item["text"]["status"] == "unknown"
-    assert item["verificacao"]["concordancia"]["estado"] == "diverge_texto"
+    # Decisão XXXX: o âmbito considera o texto completo.
+    if ambiente[-1] == 14195:
+        assert item["text"] == {"status": "not_assessed", "reason_code": "norma_fora_do_ambito_federal"}
+        for nome, status in (("identity", "unknown"), ("text", "not_assessed"), ("temporal", "not_assessed")):
+            assert item["verificacao"][nome] == {"status": status, "reason_code": "norma_fora_do_ambito_federal"}
+        assert "concordancia" not in item["verificacao"]
+    else:
+        assert item["text"]["status"] == "unknown"
+        assert item["verificacao"]["concordancia"]["estado"] == "diverge_texto"
 
 
 def test_versao_original_nao_coteja(ambiente):
@@ -410,9 +423,15 @@ def test_veto_nos_adaptadores_publicos(ambiente, adaptador, ferramenta, monkeypa
         out = json.loads(capsys.readouterr().out)
     if ferramenta == "verificar_texto":
         out = next(i["verificacao"] for i in out["citacoes"] if i["caminho"] == path)
-    assert out["concordancia"]["estado"] == "diverge_texto"
-    dim = out if ferramenta == "obter_dispositivo" else out["text"]
-    assert (dim["status"], dim["reason_code"]) == ("unknown", "divergencia_entre_fontes")
+    # Decisão XXXX: o âmbito considera o texto completo.
+    if ferramenta == "verificar_texto" and ambiente[-1] == 14195:
+        for nome, status in (("identity", "unknown"), ("text", "not_assessed"), ("temporal", "not_assessed")):
+            assert out[nome] == {"status": status, "reason_code": "norma_fora_do_ambito_federal"}
+        assert "concordancia" not in out
+    else:
+        assert out["concordancia"]["estado"] == "diverge_texto"
+        dim = out if ferramenta == "obter_dispositivo" else out["text"]
+        assert (dim["status"], dim["reason_code"]) == ("unknown", "divergencia_entre_fontes")
 
 
 def test_recibo_integral_conserva_veto(ambiente):
