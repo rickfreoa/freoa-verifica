@@ -1,4 +1,4 @@
-# XXXX — Âmbito normativo declarado nas citações
+# 0169 — Âmbito normativo declarado nas citações
 
 Data: 30/12/2026. Regra aprovada pelo Fable para a 1.4.0 final.
 

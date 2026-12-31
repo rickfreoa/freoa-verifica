@@ -250,7 +250,7 @@ def test_apelido_novo_nao_altera_nada_do_que_o_extrator_de_sempre_emite(texto):
         from freoa_verifica.citation import _extract_base
 
         esperada = max(_extract_base(texto.strip()), key=lambda c: c.span[1] - c.span[0])
-        # Decisão XXXX: o âmbito é declarado pela proximidade.
+        # Decisão 0169: o âmbito é declarado pela proximidade.
         if texto in {
             "CLT, art. 4º, Lei nº 8.069/1990, art. 5º: norma do Município de São Paulo",
             "CLT, IV, Lei nº 8.069/1990 do Estado de São Paulo",
@@ -351,7 +351,7 @@ SAIDA_DA_BASE = [
     ["art. 88, inciso IIV da Lei nº 8.069/1990", [["norma", "art. 88, inciso IIV da Lei nº 8.069/1990", [0, 40], "8069", "art88.inc5", "provavel", ["inciso_nao_canonico"]]], ["norma", "art. 88, inciso IIV da Lei nº 8.069/1990", [0, 40], "8069", "art88.inc5", "provavel", ["inciso_nao_canonico"]]],
     ["art. 186 e art. 927, parágrafo único, do Código Civil", [["norma", "art. 186 e art. 927, parágrafo único, do Código Civil", [0, 53], "10406", "art186.parunico", "provavel", ["citacao_composta"]]], ["norma", "art. 186 e art. 927, parágrafo único, do Código Civil", [0, 53], "10406", "art186.parunico", "provavel", ["citacao_composta"]]],
     ["Súmula 331 do TST", [["sumula", "Súmula 331", [0, 10], None, None, "provavel", []]], ["sumula", "Súmula 331", [0, 10], None, None, "provavel", []]],
-    # Decisão XXXX: o âmbito é declarado pela proximidade.
+    # Decisão 0169: o âmbito é declarado pela proximidade.
     ["CLT, art. 4º, Lei nº 8.069/1990, art. 5º: norma do Município de São Paulo", [["norma", "art. 4º, Lei nº 8.069/1990", [5, 31], None, "art4", "provavel", ["norma_fora_do_ambito_federal"]]], ["norma", "art. 4º, Lei nº 8.069/1990", [5, 31], None, "art4", "provavel", ["norma_fora_do_ambito_federal"]]],
     ["art. 4º do ECA (Lei nº 8.069/1990)", [["norma", "Lei nº 8.069/1990", [16, 33], "8069", None, "provavel", []]], ["norma", "Lei nº 8.069/1990", [16, 33], "8069", None, "provavel", []]],
     ["art. 1º do CPC e art. 2º do Código Penal", [["norma", "art. 1º do CPC", [0, 14], "13105", "art1", "exata", []]], ["norma", "art. 1º do CPC", [0, 14], "13105", "art1", "exata", []]],

@@ -41,7 +41,7 @@ def test_r5_qualificador_territorial_na_frase_nunca_e_exata(texto):
 @pytest.mark.parametrize("texto", ["art. 5 da Constituição Federal", "art. 5 da Constituição de 1988.",
                                    "art. 5 da Constituição de 1988. O Estado de São Paulo segue outra regra."])
 def test_r5_federal_sem_qualificador_na_frase_continua_exata(texto):
-    # Decisão XXXX: o âmbito é declarado pela proximidade.
+    # Decisão 0169: o âmbito é declarado pela proximidade.
     c = parse_one(texto)
     if texto == "art. 5 da Constituição de 1988. O Estado de São Paulo segue outra regra.":
         assert c is not None and c.work is None and c.confidence == "provavel"
@@ -134,7 +134,7 @@ def test_r7_marca_de_ente_em_qualquer_ponto_do_texto_impede_exata(texto):
     "art. 5 da Constituição de 1988, fundamento do Estado Democrático de Direito",
 ])
 def test_r7_federacao_em_geral_nao_rebaixa(texto):
-    # Decisão XXXX: o âmbito é declarado pela proximidade.
+    # Decisão 0169: o âmbito é declarado pela proximidade.
     if texto in {
         "art. 5 da Constituição Federal; compete à União, aos Estados, ao Distrito Federal e aos Municípios",
         "art. 5 da Constituição Federal, perante a Justiça Estadual",

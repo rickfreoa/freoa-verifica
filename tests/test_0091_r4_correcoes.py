@@ -50,7 +50,7 @@ def test_r4_metadados_coerentes_sao_aceitos():
 ])
 def test_r4_citacao_federal_sobrevive_a_qualificador_independente(texto):
     c = parse_one(texto)
-    # Decisão XXXX: o âmbito é declarado pela proximidade.
+    # Decisão 0169: o âmbito é declarado pela proximidade.
     assert c is not None and c.work is None and c.path == "art5"
     assert c.confidence == "provavel" and "norma_fora_do_ambito_federal" in c.flags
 
