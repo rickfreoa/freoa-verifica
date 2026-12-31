@@ -71,6 +71,15 @@ def test_toda_ferramenta_tem_descricao_com_estados_ou_uso(exposto):
     assert "CVM" in tools["buscar_normas_cvm"] and "BCB" in tools["buscar_normas_bcb"]
 
 
+def test_busca_lexical_orienta_a_consulta_e_a_reformulacao(exposto):
+    """#222: quem escreve a consulta é o modelo; sem esta orientação ele repete a pergunta do usuário e a lista sai vazia."""
+    instr, tools, _ = exposto
+    for texto in (instr, tools["buscar_legislacao"], tools["pesquisar_jurisprudencia"]):
+        t = " ".join(texto.split())
+        assert "lexical" in t and "termos prováveis" in t and "não com a pergunta do usuário" in t
+        assert "Lista vazia" in t
+
+
 def test_listar_fontes_traz_capacidade_recorte_e_tipos(exposto):
     por_id = {f["id"]: f for f in exposto[2]["fontes"]}
     for f in por_id.values():

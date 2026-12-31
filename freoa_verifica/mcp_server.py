@@ -39,6 +39,8 @@ Fluxo:
 1. listar_fontes: veja o que cada fonte cobre (acervo, ao vivo ou ambos), o recorte do acervo instalado e os
    tipos de documento.
 2. Pesquise: pesquisar_jurisprudencia, buscar_legislacao, buscar_normas_cvm, buscar_normas_bcb.
+   A busca é lexical: compara palavras, não sentido. Escreva a consulta com os termos prováveis da lei ou da
+   ementa, não com a pergunta do usuário. Lista vazia ou sem o documento esperado pede nova formulação.
 3. Obtenha a parte disponível: obter_decisao (ementa, inteiro teor, voto, certidão), obter_dispositivo,
    obter_evidencia. Parte não capturada vem como parte_indisponivel; nunca outro documento no lugar.
 4. Verifique antes de citar: verificar_citacao (ou verificar_texto para um texto inteiro).
@@ -206,6 +208,10 @@ def create_mcp(home: str | None = None, registro: str | None = None) -> FastMCP:
     ) -> dict[str, Any]:
         """Busca legislação e normas no índice local e, se necessário, nas fontes oficiais (Planalto, CVM, BCB/CMN, Senado).
 
+        Busca lexical, não semântica: escreva `q` com os termos prováveis do texto legal, não com a pergunta do usuário
+        («desistir do contrato fora do estabelecimento comercial», não «devolver produto comprado pela internet»).
+        Lista vazia ou sem o dispositivo esperado: reformule com sinônimos técnicos ou menos termos antes de concluir.
+
         Devolve CANDIDATOS, não vigência nem prova. status: ok | parcial (parte das fontes indisponível ou truncada) |
         indisponivel (fonte, rede ou modo offline; não é inexistência). Item de fonte externa não indexado traz
         nao_indexado e nunca afirma vigência. `fonte` restringe a uma fonte; `data` seleciona a redação.
@@ -349,7 +355,8 @@ def create_mcp(home: str | None = None, registro: str | None = None) -> FastMCP:
         local; TCU, acórdãos do recorte instalado, sem busca ao vivo; STF, súmulas e súmulas vinculantes (busca livre
         sob WAF, sem contorno); TJDFT, semente temática e API oficial ao vivo (acórdão só com ementa); CVM Colegiado,
         decisões da semente; TJSP, consulta pontual (CAPTCHA, sem contorno). Aceita siglas e nomes dos tribunais.
-        Busca temática é lexical, não semântica.
+        Busca temática é lexical, não semântica: escreva `q` com os termos prováveis da ementa, não com a pergunta do
+        usuário. Lista vazia ou sem o precedente esperado: reformule com sinônimos técnicos ou menos termos.
 
         Devolve CANDIDATOS, não prova. status: ok | parcial (truncado ou parte indisponível) | indisponivel |
         nao_confirmado_no_acervo (só acervo local; não é inexistência). O bloco `cobertura` diz, por tribunal, o que
