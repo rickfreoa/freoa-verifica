@@ -37,7 +37,8 @@ def test_t6_crescimento_do_indice(familia):
         "ocorrencias": "Lei 1/2001 municipal; ",
     }
     bloco = blocos[familia]
-    n = 1000 if familia == "siglas" else 8000
+    # siglas: 1000 e 2000 blocos ficam em lados opostos de um degrau de tempo medido no Windows; acima dele o custo dobra com a entrada
+    n = 2000 if familia == "siglas" else 8000
     citation._aplicar_ambito_normativo(bloco, [])
     menor = medir(bloco * n, [(i * len(bloco), i * len(bloco) + 10) for i in range(n)])
     maior = medir(bloco * (2 * n), [(i * len(bloco), i * len(bloco) + 10) for i in range(2 * n)])
