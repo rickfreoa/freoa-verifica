@@ -150,8 +150,8 @@ def _cobertura(conn: sqlite3.Connection) -> dict[str, Any]:
 
     out: dict[str, Any] = {}
     rows = conn.execute(
-        "SELECT source_id, MIN(fetched_at), MAX(fetched_at), COUNT(*) "
-        "FROM capture GROUP BY source_id"
+        "SELECT source_id, MIN(fetched_at), MAX(fetched_at), COUNT(*) "  # noqa: S608 - predicado SQL interno
+        f"FROM capture WHERE {repo.recibo_tipo_valido_sql()} GROUP BY source_id"  # noqa: S608 - predicado SQL interno
     ).fetchall()
     for sid, mn, mx, n in rows:
         out[sid] = {
@@ -189,7 +189,8 @@ def _parser_versions(conn: sqlite3.Connection) -> dict[str, str]:
 
 
 def _ref_vetada(url, final_url) -> bool:
-    return bool(_em_api(url) or _em_api(final_url))
+    return (not isinstance(url, str) or (final_url is not None and not isinstance(final_url, str))
+            or bool(_em_api(url) or _em_api(final_url)))
 
 
 def _sem_recibo_vetado(conn: sqlite3.Connection, mapa: dict[str, str]) -> dict[str, str] | None:
@@ -198,7 +199,7 @@ def _sem_recibo_vetado(conn: sqlite3.Connection, mapa: dict[str, str]) -> dict[s
     decidir, devolve `None` (o chamador omite o mapa inteiro)."""
     try:
         vetados = {str(r[0]) for r in conn.execute("SELECT id, url, final_url FROM capture").fetchall()
-                   if _em_api(r[1]) or _em_api(r[2])}
+                   if _ref_vetada(r[1], r[2])}
     except sqlite3.Error:
         return None
     return {k: v for k, v in mapa.items() if k not in vetados}
@@ -414,6 +415,9 @@ def export_snapshot(
 
     if recorte not in ("completo", "legislacao"):
         return {"status": "erro", "motivo": "recorte_invalido"}
+    if conn.execute(
+            f"SELECT 1 FROM capture WHERE NOT {repo.recibo_tipo_valido_sql()} LIMIT 1").fetchone():  # noqa: S608 - predicado SQL interno
+        return {"status": "erro", "motivo": "snapshot_recibo_tipo_invalido"}
     filtros = None
     if recorte == "legislacao":
         try:
@@ -861,8 +865,7 @@ def _merge_attach(live_db: Path, snap_db: Path) -> list:
         # Tipos dos recibos recebidos: o SQLite aceita qualquer tipo, e `fetched_at` fora de texto mudaria a captura
         # canônica do ato (ordenaria depois de todo texto). Pacote com recibo fora do tipo é recusado.
         if conn.execute(
-                "SELECT 1 FROM snap.capture WHERE typeof(fetched_at) != 'text' OR typeof(url) != 'text' "
-                "OR typeof(sha256) != 'text' OR typeof(final_url) NOT IN ('text', 'null') LIMIT 1").fetchone():
+                f"SELECT 1 FROM snap.capture WHERE NOT {repo.recibo_tipo_valido_sql()} LIMIT 1").fetchone():  # noqa: S608 - predicado SQL interno
             raise ValueError("snapshot_recibo_tipo_invalido")
         # Resolve todos os IDs de captura antes de ler recibos B; a ordem SQL
         # não garante que A venha antes de B, inclusive nas colisões naturais.

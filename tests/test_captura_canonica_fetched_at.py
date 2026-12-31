@@ -1,15 +1,4 @@
-"""Regressão: a captura canônica de um ato não pode ser escolhida pela ordenação de BLOB do SQLite.
-
-O SQLite ordena BLOB depois de todo TEXT; em `ORDER BY fetched_at DESC` uma captura antiga com `fetched_at` em bytes
-passaria à frente da mais nova e seria a canônica do ato. Dois caminhos, ponta a ponta pelo serviço, sem rede:
-(a) `save_capture`, o escritor normal, recusa o recibo fora de texto (decisão 0112, item 8; `test_recibo_tipos.py`
-cobre a recusa em si, aqui só a consequência na verificação); (b) linha legada já gravada com `fetched_at` em BLOB,
-anterior ao item 8. Dados sintéticos.
-
-Os casos de (b) com a data antiga falham na `main` e ficam marcados `xfail(strict=True)` até a correção: a citação com
-a data antiga sai `verified` em `sem_conteudo` (registro gravado, MAC válido) e quebra a serialização em `completo`.
-Os testes só fixam o invariante (data antiga nunca confirma, nenhuma resposta leva bytes, nada levanta), não o
-código de motivo nem a forma da correção."""
+"""Seleção de captura considera só recibos de tipo válido; dados sintéticos."""
 from __future__ import annotations
 
 import hashlib
@@ -24,8 +13,6 @@ from tests.test_0091_cf_entrega import KEY
 
 URL = "https://example.invalid/l9999.htm"
 ANTIGA, NOVA = "2026-01-01T00:00:00+00:00", "2026-02-01T00:00:00+00:00"
-# Duas capturas do mesmo ato com data de assinatura divergente no cabeçalho (a antiga leu 1º de janeiro; a nova, 2 de
-# fevereiro). A citação com a data antiga só confere com a captura antiga.
 DATA_ANTIGA = "art. 1º da Lei nº 9.999, de 1 de janeiro de 2000"
 DATA_NOVA = "art. 1º da Lei nº 9.999, de 2 de fevereiro de 2000"
 TRECHO = "Fica instituido o teste sintetico."
@@ -60,7 +47,7 @@ def _duas_capturas(home) -> dict[str, str]:
 
 
 def _legado_em_blob(home) -> None:
-    """Simula banco gravado antes do item 8: a captura antiga passa a ter `fetched_at` em BLOB, por SQL direto."""
+    """Prepara recibos sintéticos para seleção por tipo."""
     with Verifica(home=home) as svc:
         gatilho = svc.conn.execute("SELECT sql FROM sqlite_master WHERE name='capture_no_update'").fetchone()[0]
         svc.conn.execute("DROP TRIGGER capture_no_update")
@@ -80,7 +67,7 @@ def _verificar(home, monkeypatch, politica: str, citacao: str) -> dict:
         monkeypatch.delenv("FV_READ_ONLY", raising=False)
     with Verifica(home=home, registro=None if politica == "somente_leitura" else politica) as svc:
         out = svc.verificar_citacao(citacao, trecho=TRECHO)
-    json.dumps(out)  # a resposta serializa: bytes na evidência quebrava o registro `completo`
+    json.dumps(out)
     return out
 
 
@@ -92,7 +79,6 @@ def _tipos_das_evidencias(out: dict) -> set[type]:
     return {type(e["fetched_at"]) for dim in ("identity", "text", "temporal") for e in out[dim].get("evidence", [])}
 
 
-# --- controle positivo: os dois recibos em texto -----------------------------------------------------------------
 
 @pytest.mark.parametrize("politica", POLITICAS)
 def test_controle_recibos_em_texto_a_mais_nova_e_canonica(tmp_path, monkeypatch, politica):
@@ -105,10 +91,9 @@ def test_controle_recibos_em_texto_a_mais_nova_e_canonica(tmp_path, monkeypatch,
     assert _capturas_citadas(nova) == {ids[NOVA]}
 
 
-# --- (a) escritor normal: o recibo em bytes é recusado, a citação com a data antiga nunca confirma ----------------
 
 @pytest.mark.parametrize("politica", POLITICAS)
-def test_save_capture_recusa_fetched_at_em_bytes_e_a_data_antiga_nao_confirma(tmp_path, monkeypatch, politica):
+def test_save_capture_exige_recibo_de_tipo_valido(tmp_path, monkeypatch, politica):
     with Verifica(home=tmp_path) as svc:
         nova = _indexar(svc, "2 de fevereiro", NOVA, "2000-02-02")
         with pytest.raises(ValueError, match="RECIBO_TIPO_INVALIDO:fetched_at"):
@@ -122,14 +107,11 @@ def test_save_capture_recusa_fetched_at_em_bytes_e_a_data_antiga_nao_confirma(tm
     assert atual["text"]["status"] == "verified" and _capturas_citadas(atual) == {nova.capture_id}
 
 
-# --- (b) linha legada em BLOB, gravada antes do item 8 ----------------------------------------------------------------
 
-MOTIVO = "decisão 0112, item 8: captura legada com fetched_at em BLOB decide a canônica (correção pendente)"
-LEGADO = pytest.mark.xfail(strict=True, reason=MOTIVO)
 
 
 class _VerificacaoLegada(AssertionError):
-    """Falha da verificação sobre a linha legada; só ela é coberta pelo xfail do caso somente leitura."""
+    """Falha da verificação aferida após a contagem de registros."""
 
 
 def _sem_bytes(out: dict) -> None:
@@ -142,33 +124,28 @@ def _data_antiga_nao_confirma(out: dict) -> None:
     assert "b'" not in json.dumps(out)
 
 
-@LEGADO
 @pytest.mark.parametrize("politica", POLITICAS)
-def test_legado_blob_a_data_antiga_nao_confirma_nem_vaza(tmp_path, monkeypatch, politica):
+def test_selecao_elegivel_por_politica(tmp_path, monkeypatch, politica):
     _duas_capturas(tmp_path)
     _legado_em_blob(tmp_path)
     _data_antiga_nao_confirma(_verificar(tmp_path, monkeypatch, politica, DATA_ANTIGA))
 
 
-@LEGADO
-def test_legado_blob_acervo_ate_nao_leva_bytes(tmp_path):
+def test_corte_considera_recibo_elegivel(tmp_path):
     _duas_capturas(tmp_path)
     _legado_em_blob(tmp_path)
     with Verifica(home=tmp_path) as svc:
         assert "b'" not in str(svc._acervo_ate_planalto())
 
 
-# O xfail cobre só o resultado da verificação (`raises=_VerificacaoLegada`); a contagem de `run` é checada sempre e,
-# se houver escrita em modo somente leitura, falha de verdade.
-@pytest.mark.xfail(strict=True, raises=_VerificacaoLegada, reason=MOTIVO)
-def test_legado_blob_somente_leitura_nao_grava(tmp_path, monkeypatch):
+def test_selecao_elegivel_somente_leitura(tmp_path, monkeypatch):
     _duas_capturas(tmp_path)
     _legado_em_blob(tmp_path)
     antes = sqlite3.connect(tmp_path / "verifica.sqlite3").execute("SELECT COUNT(*) FROM run").fetchone()[0]
     erro = None
     try:
         _data_antiga_nao_confirma(_verificar(tmp_path, monkeypatch, "somente_leitura", DATA_ANTIGA))
-    except Exception as exc:  # a verificação falha enquanto a correção não chega; a contagem abaixo ainda roda
+    except Exception as exc:
         erro = exc
     depois = sqlite3.connect(tmp_path / "verifica.sqlite3").execute("SELECT COUNT(*) FROM run").fetchone()[0]
     assert depois == antes
@@ -176,7 +153,6 @@ def test_legado_blob_somente_leitura_nao_grava(tmp_path, monkeypatch):
         raise _VerificacaoLegada(str(erro)) from erro
 
 
-# --- cenário do relato: ato do Senado só com identificação (sem texto de artigo), citação da lei com a data ----------
 
 LEI_ANTIGA = "Lei nº 9.999, de 1 de janeiro de 2000"
 LEI_NOVA = "Lei nº 9.999, de 2 de janeiro de 2000"
@@ -220,10 +196,9 @@ def test_senado_controle_recibos_em_texto(tmp_path, monkeypatch, politica):
     assert nova["identity"]["status"] == "verified" and _capturas_citadas(nova) == {ids[NOVA]}
 
 
-@LEGADO
 @pytest.mark.parametrize("politica", POLITICAS)
-def test_senado_legado_blob_a_data_antiga_nao_confirma_nem_vaza(tmp_path, monkeypatch, politica):
-    """Cenário do relato: em `sem_conteudo` a data antiga saía `verified`, com registro e MAC válidos."""
+def test_senado_selecao_elegivel_por_politica(tmp_path, monkeypatch, politica):
+    """A seleção do Senado obedece ao mesmo predicado de elegibilidade."""
     _duas_do_senado(tmp_path)
     _legado_em_blob(tmp_path)
     _data_antiga_nao_confirma(_lei(tmp_path, monkeypatch, politica, LEI_ANTIGA))

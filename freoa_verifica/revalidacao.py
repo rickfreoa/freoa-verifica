@@ -119,9 +119,10 @@ def _gravar_sync(conn, fonte: str, chave: str, status: str, *, motivo: str | Non
 
 def _obras_elegiveis(conn) -> list[Any]:
     rows = conn.execute(
-        "SELECT w.id, w.authority, w.kind, w.number, w.year FROM work w "
+        "SELECT w.id, w.authority, w.kind, w.number, w.year FROM work w "  # noqa: S608
         "JOIN parsed_document p ON p.work_id=w.id JOIN capture c ON c.id=p.capture_id "
         "WHERE w.authority='federal' AND w.year>0 AND p.candidato_ao_vivo=0 AND p.model_json IS NOT NULL "
+        f"AND {__import__('freoa_verifica.store.repo', fromlist=['recibo_tipo_valido_sql']).recibo_tipo_valido_sql('c')} "
         "GROUP BY w.id",
     ).fetchall()
     out = []

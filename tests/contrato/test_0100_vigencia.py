@@ -271,8 +271,11 @@ def capturas():
     """Banco sintético mínimo: só identidade da fonte servida, nunca inferida da URL."""
     with sqlite3.connect(":memory:") as conn:
         conn.row_factory = sqlite3.Row
-        conn.execute("CREATE TABLE capture (id TEXT PRIMARY KEY, source_id TEXT)")
-        conn.executemany("INSERT INTO capture VALUES (?,?)", [("oficial", "planalto"), ("derivada", "normas_leg")])
+        conn.execute("CREATE TABLE capture (id TEXT PRIMARY KEY, source_id TEXT, fetched_at TEXT, "
+                     "url TEXT, sha256 TEXT, final_url TEXT)")
+        conn.executemany("INSERT INTO capture VALUES (?,?,?,?,?,?)", [
+            (identificador, fonte, "2026-01-01T00:00:00Z", "https://example.invalid/ato", "a" * 64,
+             "https://example.invalid/ato") for identificador, fonte in [("oficial", "planalto"), ("derivada", "normas_leg")]])
         yield conn
 
 

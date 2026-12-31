@@ -1291,7 +1291,8 @@ class Verifica:
     def _acervo_ate_planalto(self) -> str | None:
         # C7: calculado na emissão, sem cache; vale também para alteração do acervo por outro processo.
         row = self.conn.execute(
-            "SELECT MAX(fetched_at) FROM capture WHERE source_id='planalto' AND fetched_at IS NOT NULL"
+            "SELECT MAX(fetched_at) FROM capture WHERE source_id='planalto' AND fetched_at IS NOT NULL "  # noqa: S608 - predicado SQL interno
+            f"AND {repo.recibo_tipo_valido_sql()}"
         ).fetchone()
         return str(row[0])[:10] if (row and row[0]) else None
 
@@ -1351,7 +1352,10 @@ class Verifica:
     def reprocessar_capturas(self) -> dict:
         """Recalcula modelos derivados dos mesmos bytes, preservando recibos de captura."""
         self.reparar_anos()
-        rows = self.conn.execute("SELECT c.*, p.work_id, p.work_date, p.amending_texts_json, p.interpretacao_codificacao, p.interpretacao_origem, p.model_json FROM capture c JOIN parsed_document p ON p.capture_id=c.id WHERE p.model_json IS NOT NULL").fetchall()
+        rows = self.conn.execute(
+            "SELECT c.*, p.work_id, p.work_date, p.amending_texts_json, p.interpretacao_codificacao, p.interpretacao_origem, p.model_json "  # noqa: S608 - predicado SQL interno
+            "FROM capture c JOIN parsed_document p ON p.capture_id=c.id WHERE p.model_json IS NOT NULL "
+            f"AND {repo.recibo_tipo_valido_sql('c')}").fetchall()
         counts = {'reprocessados':0, 'divergentes':[], 'falhas':[], 'por_fonte':{}}
         for row in rows:
             if row['source_id'] not in {'planalto','cvm_normas','bcb'}:
@@ -1489,8 +1493,10 @@ class Verifica:
     def reparar_identidades(self) -> list[dict]:
         repairs = []
         with self.conn:
-            self.conn.execute("UPDATE decision SET class='Acordao' WHERE court='TCU' AND class IS NULL AND EXISTS (SELECT 1 FROM decision_document dd JOIN capture c ON c.id=dd.capture_id WHERE dd.decision_id=decision.id AND c.source_id='tcu')")
-            self.conn.execute("UPDATE decision_document SET kind='ementa',nivel_prova='ementa_capturada' WHERE capture_id IN (SELECT id FROM capture WHERE source_id='tcu' AND mime='application/json') AND sha256 IS NOT NULL AND text IS NOT NULL")
+            self.conn.execute("UPDATE decision SET class='Acordao' WHERE court='TCU' AND class IS NULL AND EXISTS (SELECT 1 FROM decision_document dd JOIN capture c ON c.id=dd.capture_id WHERE dd.decision_id=decision.id AND c.source_id='tcu' "  # noqa: S608
+                              f"AND {repo.recibo_tipo_valido_sql('c')})")
+            self.conn.execute("UPDATE decision_document SET kind='ementa',nivel_prova='ementa_capturada' WHERE capture_id IN (SELECT id FROM capture WHERE source_id='tcu' AND mime='application/json' "  # noqa: S608
+                              f"AND {repo.recibo_tipo_valido_sql()}) AND sha256 IS NOT NULL AND text IS NOT NULL")
             self.conn.execute("UPDATE decision SET nivel_prova='ementa_capturada' WHERE court='TCU' AND EXISTS (SELECT 1 FROM decision_document dd WHERE dd.decision_id=decision.id AND dd.nivel_prova='ementa_capturada')")
         for row in self._identity_rows():
             key = WorkKey(row['authority'],row['kind'],row['number'],row['year'])
@@ -1702,8 +1708,9 @@ class Verifica:
                "WHERE (w.label=? OR w.number=?) AND p.path=? AND r.text=?")
         params: list = [row["work_label"], row["work_label"], row["path"], row["text"]]
         if fonte:
-            sql += (" AND EXISTS (SELECT 1 FROM occurrence o JOIN extract e ON e.id=o.extract_id "
-                    "JOIN capture c ON c.id=e.capture_id WHERE o.redaction_id=r.id AND c.source_id=?)")
+            sql += (" AND EXISTS (SELECT 1 FROM occurrence o JOIN extract e ON e.id=o.extract_id "  # noqa: S608
+                    "JOIN capture c ON c.id=e.capture_id WHERE o.redaction_id=r.id AND c.source_id=? "
+                    f"AND {repo.recibo_tipo_valido_sql('c')})")
             params.append(fonte)
         return self.conn.execute(sql + " ORDER BY w.id", params).fetchall()
 
@@ -3070,8 +3077,9 @@ class Verifica:
         # (authority sem prefixo `invalidated:`, garantido pela consulta acima) e documento não quarentenado.
         fonte = "cvm_normas" if w.authority == "cvm" else "bcb"
         if not self.conn.execute(
-                "SELECT 1 FROM work wk JOIN parsed_document pd ON pd.work_id=wk.id JOIN capture c ON c.id=pd.capture_id "
-                "WHERE wk.authority=? AND wk.kind=? AND wk.number=? AND c.source_id=? AND pd.quarantined=0 LIMIT 1",
+                "SELECT 1 FROM work wk JOIN parsed_document pd ON pd.work_id=wk.id JOIN capture c ON c.id=pd.capture_id "  # noqa: S608
+                "WHERE wk.authority=? AND wk.kind=? AND wk.number=? AND c.source_id=? AND pd.quarantined=0 "
+                f"AND {repo.recibo_tipo_valido_sql('c')} LIMIT 1",
                 (w.authority, w.kind, w.number, fonte)).fetchone():
             return False
         cite.work = WorkKey(w.authority, w.kind, w.number, int(rows[0][0]))
@@ -3613,8 +3621,9 @@ class Verifica:
         evs = []
         for row in (rows if multiple else rows[:1]):
             doc = self.conn.execute(
-                "SELECT dd.*, c.url, c.fetched_at, c.sha256 AS capture_sha FROM decision_document dd "
+                "SELECT dd.*, c.url, c.fetched_at, c.sha256 AS capture_sha FROM decision_document dd "  # noqa: S608 - predicado SQL interno
                 "JOIN capture c ON c.id=dd.capture_id WHERE dd.decision_id=? "
+                f"AND {repo.recibo_tipo_valido_sql('c')} "
                 "ORDER BY dd.created_at DESC LIMIT 1", (row["id"],),
             ).fetchone()
             if not doc or not doc["sha256"] or not doc["text"]:
@@ -3638,7 +3647,8 @@ class Verifica:
         """C6: evidência de decisão/processo pelo construtor único, com a procedência persistida da captura."""
         if not isinstance(ev, dict) or not ev.get("capture_id"):
             return ev
-        cap = self.conn.execute("SELECT source_id, procedencia FROM capture WHERE id=?", (ev["capture_id"],)).fetchone()
+        cap = self.conn.execute(f"SELECT source_id, procedencia FROM capture WHERE id=? AND {repo.recibo_tipo_valido_sql()}",  # noqa: S608
+                                (ev["capture_id"],)).fetchone()
         planalto = bool(cap and cap["source_id"] == "planalto")
         ev.update(campos_evidencia(
             ev["capture_id"], ev.get("sha256"), ev.get("url"), ev.get("fetched_at"),
@@ -3753,7 +3763,8 @@ class Verifica:
         out = []
         for r in rows:
             doc = self.conn.execute(
-                "SELECT c.url FROM decision_document dd JOIN capture c ON c.id=dd.capture_id WHERE dd.decision_id=? "
+                "SELECT c.url FROM decision_document dd JOIN capture c ON c.id=dd.capture_id WHERE dd.decision_id=? "  # noqa: S608
+                f"AND {repo.recibo_tipo_valido_sql('c')} "
                 "ORDER BY dd.created_at DESC LIMIT 1", (r["id"],)).fetchone()
             out.append({"official_id": r["official_id"], "url": doc["url"] if doc else None,
                         "classe": r["class"], "orgao": r["organ"], "data_julgamento": r["judgment_date"]})
@@ -4372,7 +4383,8 @@ class Verifica:
             "FROM decision d WHERE fv_court(court)=? AND " + repo.NAO_VETADO, (tribunal,)).fetchone()
         capturado = self.conn.execute(
             "SELECT MAX(c.fetched_at) FROM decision d JOIN decision_document dd ON dd.decision_id=d.id "  # noqa: S608
-            "JOIN capture c ON c.id=dd.capture_id WHERE fv_court(d.court)=? AND " + repo.NAO_VETADO, (tribunal,)).fetchone()[0]
+            "JOIN capture c ON c.id=dd.capture_id WHERE fv_court(d.court)=? AND "
+            + repo.recibo_tipo_valido_sql('c') + " AND " + repo.NAO_VETADO, (tribunal,)).fetchone()[0]
         return {"n": n, "recorte": {"desde": desde, "ate": ate} if n and (desde or ate) else None,
                 "capturado_em": capturado}
 
@@ -4691,7 +4703,7 @@ class Verifica:
                     proprios = [e.get("capture_id") if isinstance(e, dict) else None for e in evid]
                     try:
                         if not all(isinstance(c, str) and c and self.conn.execute(
-                                "SELECT 1 FROM capture WHERE id=?", (c,)).fetchone() for c in proprios):
+                                f"SELECT 1 FROM capture WHERE id=? AND {repo.recibo_tipo_valido_sql()}", (c,)).fetchone() for c in proprios):  # noqa: S608
                             sem_prova = True
                     except (sqlite3.Error, ValueError, TypeError, UnicodeError):
                         sem_prova = True
@@ -4765,8 +4777,9 @@ class Verifica:
             if codec is None:
                 return None
             cursor = self.conn.execute(  # UM cursor; BLOB evita que o driver estoure ao ler texto inválido de uma linha
-                "SELECT CAST(id AS BLOB), CAST(sha256 AS BLOB), CAST(url AS BLOB), CAST(final_url AS BLOB) FROM capture "
-                "WHERE typeof(id)='text' AND typeof(sha256)='text' AND typeof(url)='text' AND typeof(final_url) IN ('text','null')")
+                "SELECT CAST(id AS BLOB), CAST(sha256 AS BLOB), CAST(url AS BLOB), CAST(final_url AS BLOB) FROM capture "  # noqa: S608
+                "WHERE typeof(id)='text' AND typeof(sha256)='text' AND typeof(url)='text' AND typeof(final_url) IN ('text','null') "
+                f"AND {repo.recibo_tipo_valido_sql()}")
             for bruto in cursor:
                 try:
                     c = {"id": bruto[0].decode(codec), "sha256": bruto[1].decode(codec), "url": bruto[2].decode(codec),
@@ -4835,7 +4848,8 @@ class Verifica:
 
     def _url_do_recibo(self, capture_id: str, resposta) -> str | None:
         """URL da evidência = `final_url` do recibo persistido da captura de fato usada, não a da resposta corrente."""
-        row = self.conn.execute("SELECT final_url, url FROM capture WHERE id=?", (capture_id,)).fetchone()
+        row = self.conn.execute(f"SELECT final_url, url FROM capture WHERE id=? AND {repo.recibo_tipo_valido_sql()}",  # noqa: S608
+                                (capture_id,)).fetchone()
         if row is None:
             return resposta.final_url
         return row["final_url"] or row["url"]
@@ -5460,7 +5474,8 @@ class Verifica:
             vivo = bool(coverage.get("busca_textual_ao_vivo", coverage.get("busca_textual")))
         else:
             n, capturado = self.conn.execute(
-                "SELECT COUNT(*), MAX(fetched_at) FROM capture WHERE source_id=?", (cid,)).fetchone()
+                f"SELECT COUNT(*), MAX(fetched_at) FROM capture WHERE source_id=? AND {repo.recibo_tipo_valido_sql()}",  # noqa: S608 - predicado SQL interno
+                (cid,)).fetchone()
             recorte = {"capturas": n, "capturado_em": capturado}
             vivo = cid != "planalto" and (cid != "camara_legin" or self._camara_ativada())  # legado / ativação pendente
         return ("ambos" if n and vivo else "acervo" if n else "ao_vivo" if vivo else "nenhuma"), recorte
@@ -6033,19 +6048,20 @@ class Verifica:
 
         corte = (date.today() - timedelta(days=dias)).isoformat()
         velhas = self.conn.execute(
-            "SELECT w.id, w.authority, w.kind, w.number, w.year, MAX(c.fetched_at) AS ultima FROM work w "
+            "SELECT w.id, w.authority, w.kind, w.number, w.year, MAX(c.fetched_at) AS ultima FROM work w "  # noqa: S608 - predicado SQL interno
             "JOIN parsed_document p ON p.work_id=w.id JOIN capture c ON c.id=p.capture_id "
             "WHERE w.authority='federal' AND w.year>0 AND p.candidato_ao_vivo=0 AND p.model_json IS NOT NULL "
-            "GROUP BY w.id HAVING ultima < ? ORDER BY ultima", (corte,)).fetchall()
+            f"AND {repo.recibo_tipo_valido_sql('c')} GROUP BY w.id HAVING ultima < ? ORDER BY ultima", (corte,)).fetchall()
         pendentes = {wid: True for wid in _revalidacao.obras_pendentes(self.conn)}
         por_id = {r["id"]: r for r in velhas}
         for wid in pendentes:
             if wid in por_id:
                 continue
             row = self.conn.execute(
-                "SELECT w.id, w.authority, w.kind, w.number, w.year, MAX(c.fetched_at) AS ultima FROM work w "
+                "SELECT w.id, w.authority, w.kind, w.number, w.year, MAX(c.fetched_at) AS ultima FROM work w "  # noqa: S608 - predicado SQL interno
                 "JOIN parsed_document p ON p.work_id=w.id JOIN capture c ON c.id=p.capture_id "
-                "WHERE w.id=? AND p.candidato_ao_vivo=0 AND p.model_json IS NOT NULL GROUP BY w.id", (wid,)
+                "WHERE w.id=? AND p.candidato_ao_vivo=0 AND p.model_json IS NOT NULL "
+                f"AND {repo.recibo_tipo_valido_sql('c')} GROUP BY w.id", (wid,)
             ).fetchone()
             if row:
                 por_id[wid] = row
