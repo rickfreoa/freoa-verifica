@@ -134,6 +134,8 @@ def rotulo_sessao_assistida(fonte: str) -> str:
 
 
 def cobertura(conn, fonte):
+    from freoa_verifica.store import repo
+
     colunas = {r[1] for r in conn.execute("PRAGMA table_info(capture)")}
     if "modalidade_acesso" not in colunas:
         return {
@@ -142,20 +144,29 @@ def cobertura(conn, fonte):
             "navegador_automatizado": {"capturas": None},
             "assistido": {"habilitado": fonte in PERFIS, "capturas": None},
         }
+    predicado = (
+        f"AND {repo.recibo_tipo_valido_sql()}"
+        if {"fetched_at", "url", "sha256", "final_url"} <= colunas
+        else ""
+    )
     n = conn.execute(
-        "SELECT COUNT(*) FROM capture WHERE source_id=? AND modalidade_acesso='sessao_assistida'",
+        "SELECT COUNT(*) FROM capture WHERE source_id=? AND modalidade_acesso='sessao_assistida' "  # noqa: S608
+        f"{predicado}",
         (fonte,),
     ).fetchone()[0]
     automaticas = conn.execute(
-        "SELECT COUNT(*) FROM capture WHERE source_id=? AND modalidade_acesso='automatico'",
+        "SELECT COUNT(*) FROM capture WHERE source_id=? AND modalidade_acesso='automatico' "  # noqa: S608
+        f"{predicado}",
         (fonte,),
     ).fetchone()[0]
     desconhecidas = conn.execute(
-        "SELECT COUNT(*) FROM capture WHERE source_id=? AND modalidade_acesso IS NULL",
+        "SELECT COUNT(*) FROM capture WHERE source_id=? AND modalidade_acesso IS NULL "  # noqa: S608
+        f"{predicado}",
         (fonte,),
     ).fetchone()[0]
     navegador = conn.execute(
-        "SELECT COUNT(*) FROM capture WHERE source_id=? AND modalidade_acesso='navegador_automatizado'",
+        "SELECT COUNT(*) FROM capture WHERE source_id=? AND modalidade_acesso='navegador_automatizado' "  # noqa: S608
+        f"{predicado}",
         (fonte,),
     ).fetchone()[0]
     return {

@@ -168,12 +168,14 @@ def envelhecimento(conn: sqlite3.Connection, dias: int = IDADE_RENOVACAO_DIAS, h
     """0091: obras legislativas cuja captura canônica mais recente tem mais de `dias` dias. A partir de 30, a
     vigência sai `unknown`/CAPTURA_DESATUALIZADA; o aviso antecipa a renovação (`fv acervo renovar`)."""
     from datetime import date, timedelta
+    from freoa_verifica.store import repo
 
     hoje = hoje or date.today()
     corte = (hoje - timedelta(days=dias)).isoformat()
     rows = conn.execute(
-        "SELECT w.id, MAX(c.fetched_at) AS ultima FROM work w JOIN parsed_document p ON p.work_id=w.id "
+        "SELECT w.id, MAX(c.fetched_at) AS ultima FROM work w JOIN parsed_document p ON p.work_id=w.id "  # noqa: S608 - predicado SQL interno
         "JOIN capture c ON c.id=p.capture_id WHERE w.authority='federal' AND p.candidato_ao_vivo=0 "
+        f"AND {repo.recibo_tipo_valido_sql('c')} "  # noqa: S608 - predicado SQL interno
         "AND p.model_json IS NOT NULL GROUP BY w.id").fetchall()
     velhas = [r for r in rows if r[1] and str(r[1])[:10] < corte]
     if not velhas:

@@ -16,6 +16,7 @@ from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 from freoa_verifica.connectors.base import Unavailable
+from freoa_verifica.store import repo
 
 SITUACOES = ("revogada", "cancelada", "vigente_declarada", "ilegivel", "nao_aplicavel")
 AUTORIDADES_COM_SITUACAO = frozenset({"cvm", "bcb", "cmn"})
@@ -64,7 +65,7 @@ def _autentico(conn: sqlite3.Connection, ws: WorkStatus, home: Any) -> bool:
 
     if not ws.captura_id:
         return ws.situacao == "ilegivel"  # sem captura só sobra o rebaixamento
-    cap = conn.execute("SELECT sha256 FROM capture WHERE id=?", (ws.captura_id,)).fetchone()
+    cap = repo.get_capture(conn, ws.captura_id)
     if cap is None or not cap["sha256"] or cap["sha256"] != ws.sha256:
         return False
     try:
@@ -82,7 +83,8 @@ def carregar(conn: sqlite3.Connection | None, rw: Any, home: Any = None) -> Work
     if conn is None:
         return None
     row = conn.execute(
-        "SELECT s.*, c.url AS url FROM work_status s LEFT JOIN capture c ON c.id=s.captura_id "
+        "SELECT s.*, c.url AS url FROM work_status s LEFT JOIN capture c ON c.id=s.captura_id "  # noqa: S608
+        f"AND {repo.recibo_tipo_valido_sql('c')} "
         "WHERE s.work_id=?", (rw.work_id,)).fetchone()
     if row is not None:
         ws = WorkStatus(row["work_id"], row["situacao"], row["texto_oficial"], row["ato_revogador"],
@@ -104,7 +106,7 @@ def _recibo_da_captura(conn: sqlite3.Connection, ws: WorkStatus, rw: Any) -> dic
         return None
     from freoa_verifica.verify import _inferir_esfera, _inferir_natureza_texto, _inferir_source_kind, campos_evidencia
 
-    cap = conn.execute("SELECT fetched_at, procedencia FROM capture WHERE id=?", (ws.captura_id,)).fetchone()
+    cap = repo.get_capture(conn, ws.captura_id)
     if cap is None:
         return None
     mesma = getattr(rw, "capture_id", None) == ws.captura_id

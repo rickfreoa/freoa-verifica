@@ -1623,7 +1623,8 @@ def populate_from_parsed(
 
     acervo_ate = None
     if source_id == "planalto":
-        row_c = conn.execute("SELECT MAX(fetched_at) FROM capture WHERE source_id='planalto' AND fetched_at IS NOT NULL").fetchone()
+        row_c = conn.execute("SELECT MAX(fetched_at) FROM capture WHERE source_id='planalto' AND fetched_at IS NOT NULL "  # noqa: S608
+                             f"AND {store_repo.recibo_tipo_valido_sql()}").fetchone()
         acervo_ate = str(row_c[0])[:10] if (row_c and row_c[0]) else None
 
     return ResolvedWork(
