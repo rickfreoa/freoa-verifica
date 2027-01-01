@@ -82,6 +82,10 @@ class SessaoNavegador(t.SessaoPortaAssistida):
         # Só a ausência do arquivo administrativo admite 404; documento exige 200.
         return status == 200 or (status == 404 and urlsplit(url).path == "/robots.txt")
 
+    def recusa_sem_content_type(self, url, status):
+        # 0170: só permite chegar à recusa; não admite corpo nem recibo.
+        return status in {403, 404, 410, 429} and not self.status_admitido(url, status)
+
 
 class TaxaNavegador:
     def __init__(self, *, relogio=time.monotonic, dormir=time.sleep):

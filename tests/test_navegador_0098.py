@@ -1000,7 +1000,7 @@ def test_r4_documento404_sem_content_type_continua_recusado():
         request(ad)
         entregar_traco_r4(ad, status=404, protocolo="http/1.0", corpo=b"Not Found",
                          campos={"connection": "close", "content-length": "9", "server": "sintetico"})
-        with pytest.raises(a.RecusaSessao, match="CONTENT_TYPE_ASSISTIDO_INVALIDO"):
+        with pytest.raises(a.RecusaSessao, match="HTTP_404"):
             ad.resultado()
         assert ad.pedidos["cdp", "pedido"].admitida is None
     finally:

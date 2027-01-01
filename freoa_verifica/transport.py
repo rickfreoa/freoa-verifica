@@ -432,6 +432,9 @@ class SessaoPortaAssistida:
     def status_admitido(self, url: str, status: int) -> bool:
         return status == 200
 
+    def recusa_sem_content_type(self, url: str, status: int) -> bool:
+        return False
+
 
 def _numero_assistido(valor) -> bool:
     return type(valor) in (int, float) and math.isfinite(valor) and valor >= 0
@@ -929,7 +932,8 @@ class _CapturaAssistidaEmCurso:
         ):
             raise RespostaInvalida("CONTENT_ENCODING_ASSISTIDO_INVALIDO")
         content_type = mime = ""
-        if not self._robots_ausente(headers.status):
+        sem_tipo = self._recusa_sem_content_type(headers)
+        if not self._robots_ausente(headers.status) and not sem_tipo:
             tipos = headers.campos.get("content-type", [])
             if len(tipos) != 1:
                 raise RespostaInvalida("CONTENT_TYPE_ASSISTIDO_INVALIDO")
@@ -976,7 +980,7 @@ class _CapturaAssistidaEmCurso:
                 raise RespostaInvalida("PERSONALIZACAO_ASSISTIDA_RECUSADA")
         # Mesmo o recibo HTTP só recebe a representação canônica; nenhum
         # consumidor posterior precisa voltar ao valor bruto do Content-Type.
-        if not self._robots_ausente(headers.status):
+        if not self._robots_ausente(headers.status) and not sem_tipo:
             headers.campos["content-type"] = [content_type]
         return (
             headers,
@@ -985,6 +989,11 @@ class _CapturaAssistidaEmCurso:
             content_type,
             mime,
         )
+
+    def _recusa_sem_content_type(self, headers):
+        # 0170: ausência real, nunca campo vazio, inválido ou repetido.
+        return ("content-type" not in headers.campos
+                and self._sessao.recusa_sem_content_type(self._url, headers.status))
 
     def admitir(self) -> CapturaAssistida:
         with self._sessao._lock:
@@ -1039,7 +1048,8 @@ class _CapturaAssistidaEmCurso:
             )
         ):
             raise RespostaInvalida("CONTENT_LENGTH_ASSISTIDO_DIVERGENTE")
-        if not self._bytes and not (headers.status == 404 and self._sessao.status_admitido(self._url, 404)):
+        if (not self._bytes and not self._recusa_sem_content_type(headers)
+                and not (headers.status == 404 and self._sessao.status_admitido(self._url, 404))):
             raise EmptyBody("CORPO_ASSISTIDO_VAZIO")
         sessao = self._sessao
         # Join + interpretação completa + amostra/normalizações do detector.
