@@ -1,5 +1,11 @@
 # Histórico de versões
 
+## 1.4.0rc6 - 01/01/2027
+
+Desde a rc5 (conferido em `git diff v1.4.0rc5..origin/main`), há uma correção (#230; decisão 0170), em `transport.py` e `assistida/automatizada.py`. `PARSER_VERSION` e `DERIVED_VERSION` não aparecem no diff.
+
+- **Recusa HTTP sem `Content-Type` conserva o status na rota 0098 (#230; decisão 0170).** Limitação da rc5: a ausência de `Content-Type` em respostas HTTP de erro impedia a classificação pelo status, podendo interromper a progressão entre candidatas e impedir o tratamento previsto de 403/429. Na rc6, só na rota automatizada, as recusas 403, 404, 410 e 429 sem o cabeçalho são classificadas pelo status, depois das demais conferências; desafio e corpo não interpretável continuam prevalecendo. A correção mantém a exigência de 200 com `Content-Type` válido para admitir documentos, e a recusa não admite corpo nem recibo. Limites da decisão: cabeçalho presente vazio, duplicado ou inválido não recebe a exceção; 5xx e demais status sem o cabeçalho continuam recusados como antes; a sessão assistida da 0089, as candidatas, a ordem, a taxa, o orçamento e o disjuntor não mudam; os testes usam eventos sintéticos e não provam o comportamento do navegador real. Esta entrada não promete a captura das 29 pendentes.
+
 ## 1.4.0rc5 - 31/12/2026
 
 Desde a rc4 (conferido em `git diff v1.4.0rc4..origin/main`), o `PARSER_VERSION` do Planalto passa de 1.2.15 para 1.2.16 (#220); os demais parsers, o `ALGO_VERSION` da comparação de textos e o `DERIVED_VERSION` (14) não mudam. Modelos 1.2.15 persistidos continuam compatíveis.
