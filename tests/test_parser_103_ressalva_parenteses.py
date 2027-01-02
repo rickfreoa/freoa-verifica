@@ -66,7 +66,7 @@ def _verificar(tmp_path, *ps, cit="art. 1º"):
 
 
 def test_versao():
-    assert PARSER_VERSION == "1.2.14"
+    assert PARSER_VERSION == "1.2.17"
 
 
 def test_reproducao_da_issue_marca_o_artigo_e_nao_muda_a_redacao():

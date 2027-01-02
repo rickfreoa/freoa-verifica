@@ -70,7 +70,7 @@ def test_exigir_data_permanece_opcional():
 
 
 def test_versao():
-    assert PARSER_VERSION == '1.2.16'
+    assert PARSER_VERSION == '1.2.17'
 
 
 def test_modelo_1215_reaberto_sem_reprocessamento(tmp_path, monkeypatch):

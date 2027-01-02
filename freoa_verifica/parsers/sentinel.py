@@ -252,8 +252,16 @@ def _truncated(
                 blob,
                 flags=re.I,
             )
-            if int(n) <= 400
         ]
+        ancoras = set(nums)
+        altas = {n for n in ancoras if n >= 100}
+        lidos = {p.path for p in arts}
+        # 0171: descartar concatenações é decisão conjunta, anterior ao teto 400.
+        # Uma vizinha 401, por exemplo, impede descartar a âncora 400.
+        if all(n // 10 in ancoras and f"art{n // 10}" in lidos
+               and n - 1 not in ancoras and n + 1 not in ancoras for n in altas):
+            nums = [n for n in nums if n < 100]
+        nums = [n for n in nums if n <= 400]
         if nums:
             max_anchor = max(nums)
             n_art = len(arts)
