@@ -970,6 +970,11 @@ def proof_level_for_capture(
 
 FONTES_COMPILADAS = ("planalto", "cvm_normas", "bcb")
 
+# Decisão 0172: lista fechada, por obra, de (escopo, caminho) que a própria fonte omite. Entrada nova exige decisão.
+AUSENCIAS_ATESTADAS: dict[tuple[str, str, str, int], frozenset[tuple[str, str]]] = {
+    ("federal", "constituicao", "1988", 1988): frozenset({("", "art195.par18")}),
+}
+
 
 def avaliar_monotonia(conn: sqlite3.Connection, work_id: str, *, marcar: bool = False
                       ) -> tuple[set[tuple[str, str]], list[dict[str, Any]], set[str]]:
@@ -977,7 +982,11 @@ def avaliar_monotonia(conn: sqlite3.Connection, work_id: str, *, marcar: bool = 
     da mais antiga à mais nova; a que perde caminhos do modelo canônico vigente não é promovida.
 
     Devolve (caminhos do canônico vigente, perdas [{capture_id, motivo}], caminhos de qualquer captura
-    canônica). `marcar=True` grava `candidato_ao_vivo=1` nas rebaixadas."""
+    canônica). `marcar=True` grava `candidato_ao_vivo=1` nas rebaixadas.
+
+    Decisão 0172: caminho atestado não conta como perda nem integra o vigente, e é sempre conhecido."""
+    obra = conn.execute("SELECT authority, kind, number, year FROM work WHERE id=?", (work_id,)).fetchone()
+    atestados = AUSENCIAS_ATESTADAS.get(tuple(obra) if obra else (), frozenset())
     rows = conn.execute(
         "SELECT pd.capture_id, pd.model_json FROM parsed_document pd JOIN capture c ON c.id=pd.capture_id "
         f"WHERE pd.work_id=? AND pd.model_json IS NOT NULL AND pd.candidato_ao_vivo=0 "
@@ -986,11 +995,12 @@ def avaliar_monotonia(conn: sqlite3.Connection, work_id: str, *, marcar: bool = 
         (work_id, *FONTES_COMPILADAS)).fetchall()
     vigente: set[tuple[str, str]] | None = None
     perdas: list[dict[str, Any]] = []
-    todos: set[str] = set()
+    todos: set[str] = {path for _, path in atestados}
     for r in rows:
         provs = json.loads(r["model_json"]).get("provisions") or []
         caminhos = {(p.get("scope") or "", p["path"]) for p in provs}
         todos |= {c[1] for c in caminhos}
+        caminhos -= atestados
         if vigente is None or vigente <= caminhos:
             vigente = caminhos
             continue
