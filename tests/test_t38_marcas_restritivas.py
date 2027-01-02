@@ -100,13 +100,51 @@ def test_cabecalho_regulamento_sem_assinatura_tambem_restringe(tmp_path):
     assert svc.verificar_citacao(f"art. 40 da {CIT}", trecho="A licença será anual.")["text"]["status"] == "unknown"
 
 
+def _base_estrutural(texto):
+    from freoa_verifica.parsers.html_devices import (
+        _adiar_fechamentos_formatacao,
+        parse_html_devices,
+    )
+
+    # Só compartilha o reparo léxico; o leitor continua sem restrições Planalto.
+    return parse_html_devices(_adiar_fechamentos_formatacao(texto))
+
+
+@pytest.mark.parametrize("tag", ["font", "b", "strong", "i", "em", "u", "small"])
+@pytest.mark.parametrize("prefixo,codigo", [
+    ('<p>Art. 40. Cabe recurso.</p>', None),
+    ('<p>Art. 1º O art. 40 da Lei nº 8 passa a vigorar com a seguinte redação:</p>'
+     '<p>Art. 40. Cabe recurso.</p>', "TEXTO_DE_ATO_ALTERADO"),
+    ('<p>Art. 1º Fica aprovado o regulamento anexo.</p>'
+     '<p>REGULAMENTO</p><p>Art. 40. Cabe recurso.</p>', "REGULAMENTO_ANEXO"),
+])
+def test_base_estrutural_repara_sem_ativar_restricoes(tag, prefixo, codigo):
+    from freoa_verifica.parsers.html_devices import parse_html_devices
+
+    corpo = '§ 1º O prazo é de dez dias. (Incluído pela Lei nº 10.000, de 2001)'
+    deslocado = prefixo + f'<{tag}><p></{tag}>{corpo}</p>'
+    integro = prefixo + f'<{tag}><p>{corpo}</p></{tag}>'
+    base = _base_estrutural(deslocado)
+    esperado = parse_html_devices(integro)
+    assert base == esperado
+    assert "art40.par1" in {p.path for p in base[3]}
+    assert not {i.code for i in base[4]} & {"TEXTO_DE_ATO_ALTERADO", "REGULAMENTO_ANEXO"}
+    doc = parse_planalto(deslocado.encode("utf-8"))
+    assert doc.text == base[2]
+    assert [asdict(p) for p in doc.provisions] == [asdict(p) for p in base[3]]
+    assert [asdict(a) for a in doc.amendments] == [asdict(a) for a in base[5]]
+    assert all(i in doc.issues for i in base[4])
+    if codigo:
+        assert any(i.code == codigo and i.path == "art40.par1" for i in doc.issues)
+
+
 @pytest.mark.parametrize("arquivo", sorted(Path("tests/fixtures").glob("planalto_lei_*.html")), ids=lambda p: p.stem)
 def test_fixtures_reais_so_acrescentam_restricoes(arquivo):
-    # O leitor compartilhado sem a opção Planalto é a leitura anterior das estruturas.
-    from freoa_verifica.parsers.html_devices import parse_html_devices, decode_html_bytes
+    # Mesma estrutura 0171, mas sem ativar as restrições do perfil Planalto.
+    from freoa_verifica.parsers.html_devices import decode_html_bytes
     raw = arquivo.read_bytes()
     texto, _ = decode_html_bytes(raw)
-    base = parse_html_devices(texto)
+    base = _base_estrutural(texto)
     from freoa_verifica.parsers.model import ParsedDocument
     from freoa_verifica.parsers.sentinel import run_sentinels
     baseline = ParsedDocument("planalto", "1.2.6", base[0], base[1], base[2], provisions=base[3], issues=base[4])

@@ -36,7 +36,8 @@ _log = logging.getLogger(__name__)
 # 12 = #101: cinco fórmulas de anúncio a mais em N5, parser 1.2.12.
 # 13 = #103: ressalva entre parênteses sem pontuação anterior vira continuação incerta, parser 1.2.13 (0134).
 # 14 = #128: comentários e instruções fora do texto, com marca restritiva, parser 1.2.14 (0143).
-DERIVED_VERSION = 14
+# 15 = 0171: relê parágrafos reparados, sentinelas e âncoras, parser 1.2.17.
+DERIVED_VERSION = 15
 
 # Captura reprocessável com modelo e sem decisão de interpretação no recibo (0064) nem no derivado (0065), com ou
 # sem Content-Type (F-26, 0066). Decisão = origem e codec, salvo binário: o mesmo de `repo.decisao_registrada`.

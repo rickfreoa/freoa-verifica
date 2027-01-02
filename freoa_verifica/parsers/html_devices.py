@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from html import unescape
 from html.parser import HTMLParser
 from urllib.parse import urljoin
 
@@ -29,7 +30,7 @@ from freoa_verifica.parsers.paths import (
     supplement_scope_from_heading,
 )
 
-PARSER_VERSION = "1.2.14"  # 1.2.14: comentários e instruções fora do texto, com marca restritiva (#128).
+PARSER_VERSION = "1.2.17"  # 0171: fechamento deslocado, corrida solta e alínea espaçada.
 # 1.2.13: ressalva entre parênteses adjacente (só Planalto) vira incerta (#103). 1.2.12: cinco fórmulas de anúncio a mais em N5 (#101).
 # 1.2.11: cabeçalho ANEXO marca REGULAMENTO_ANEXO (#102). 1.2.10: epígrafe própria (0128, Task 3.5a). 1.2.9: notas editoriais aditivas (0122, Task 3.7a).
 # 1.2.8: restrições N5 (0114); 1.2.7 reservada à Task 3.7. 1.2.6: paridade (0096).
@@ -767,7 +768,7 @@ def _classify_line(text: str) -> tuple[str, dict] | None:
     t = text.strip()
     if not t:
         return None
-    if m := re.fullmatch(r"([a-z])\)", t):  # alínea só com rótulo (nota já extraída): "h) (Revogado ...)"
+    if m := re.fullmatch(r"([a-z]) ?\)", t):  # alínea só com rótulo (nota já extraída): "h) (Revogado ...)"
         return ("ali", {"letter": m.group(1), "rest": ""})
     # Remove aspas iniciais para classificar texto citado
     t_unq = _strip_quotes(t) if _starts_with_quote(t) else t
@@ -825,7 +826,7 @@ def _classify_line(text: str) -> tuple[str, dict] | None:
             },
         )
 
-    m = re.match(r"^([a-z])\)\s+(.*)$", t_unq, re.S)
+    m = re.match(r"^([a-z]) ?\)\s+(.*)$", t_unq, re.S)
     if m:
         return ("ali", {"letter": m.group(1).lower(), "rest": m.group(2).strip()})
 
@@ -837,7 +838,7 @@ def _classify_line(text: str) -> tuple[str, dict] | None:
 
 
 _SEGUNDO_DISPOSITIVO = re.compile(
-    r"[.;:]\s+(?:Art\.?\s*(?:\d{1,3}(?:\.\d{3})+|\d+)(?![0-9])|§\s*\d|Par[aá]grafo\s+[úu]nico|[IVXLCDM]+(?:-[A-Za-z])?\s*[-–—]\s|[a-z]\)\s)"
+    r"[.;:]\s+(?:Art\.?\s*(?:\d{1,3}(?:\.\d{3})+|\d+)(?![0-9])|§\s*\d|Par[aá]grafo\s+[úu]nico|[IVXLCDM]+(?:-[A-Za-z])?\s*[-–—]\s|[a-z] ?\)\s)"
     r"|(?<![Aa]rt)[.;:]\s+\d+[.)]\s")  # item numérico ("1. julgar; 2. processar."), não "Art. 57. O"
 
 
@@ -859,7 +860,7 @@ def paragraph_plain_text_preserve_breaks(el) -> str:
 
 _LABEL_LINE_START = re.compile(
     r"(?m)^\s*(?:Art\.?\s*(?:\d{1,3}(?:\.\d{3})+|\d+)(?![0-9])|§\s*\d|Par[aá]grafo\s+[úu]nico|"
-    r"[IVXLCDM]+(?:-[A-Za-z])?\s*[-–—]\s|[a-z]\)\s|\d+[.)]\s)",
+    r"[IVXLCDM]+(?:-[A-Za-z])?\s*[-–—]\s|[a-z] ?\)\s|\d+[.)]\s)",
     re.I,
 )
 
@@ -1036,7 +1037,7 @@ def _iter_device_blocks(root, base_url: str | None = None) -> tuple[list, dict[i
         anns = [a for a in anns if not _anotacao_nova(a)]
         # Corpo do artigo até o primeiro inciso/alínea de linha nova (após . ou :)
         extra = re.split(
-            r"(?<=[:.])\s+(?=(?:[IVXLCDM]+(?:-[A-Za-z])?\s*[-–—]|§\s*\d|Par[aá]grafo\s|[a-z]\)))",
+            r"(?<=[:.])\s+(?=(?:[IVXLCDM]+(?:-[A-Za-z])?\s*[-–—]|§\s*\d|Par[aá]grafo\s|[a-z] ?\)))",
             extra_clean,
             maxsplit=1,
         )[0]
@@ -1159,7 +1160,7 @@ _EDITORIAL_START = re.compile(
 )
 _CONTINUATION_PUNCT_START = re.compile(r"^[,;:\-–—)\]]")
 _ALINEA_OR_ITEM_START = re.compile(
-    r"^(?:[a-z]\)|\d+[.)]|[IVXLCDM]+\s*[-–—])",
+    r"^(?:[a-z] ?\)|\d+[.)]|[IVXLCDM]+\s*[-–—])",
     re.I,
 )
 
@@ -1496,6 +1497,189 @@ def _marcar_comentarios(ctx: _Ctx, conteudos: list[str], antes: set[str]) -> Non
                 existentes.add(chave)
 
 
+_FORMATACAO_ADIAVEL = frozenset({'font', 'b', 'strong', 'i', 'em', 'u', 'small'})
+_VAZIAS_HTML = frozenset({'area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input',
+                          'link', 'meta', 'param', 'source', 'track', 'wbr'})
+
+
+@dataclass
+class _ParagrafoLexico:
+    internas: list[tuple[str, bool]] = field(default_factory=list)
+    texto: list[str] = field(default_factory=list)
+    antes: list[str] = field(default_factory=list)
+    fechamentos: list[tuple[int, int, str]] = field(default_factory=list)
+    bloqueado: bool = False
+
+
+class _AdiamentoFormatacao(HTMLParser):
+    """0171: registra apenas recortes de tags; não serializa nem reconstrói HTML."""
+
+    def __init__(self, source: str):
+        super().__init__(convert_charrefs=False)
+        self.source = source
+        self.linhas = [0] + [m.end() for m in re.finditer('\n', source)]
+        self.abertas: list[tuple[str, bool]] = []
+        self.paragrafo: _ParagrafoLexico | None = None
+        self.edicoes: list[tuple[int, int, str]] = []
+
+    def _posicao(self) -> int:
+        linha, coluna = self.getpos()
+        return self.linhas[linha - 1] + coluna
+
+    def _encerrar(self, fim: int | None = None) -> None:
+        p, self.paragrafo = self.paragrafo, None
+        if p is None:
+            return
+        # Aberturas internas que sobrevivem ao p continuam lexicalmente abertas.
+        self.abertas.extend(p.internas)
+        if fim is None or p.bloqueado or not p.fechamentos:
+            return
+        texto = _normalize_ws(unescape(''.join(p.texto)))
+        if re.search(r'\w', unescape(''.join(p.antes))) or _starts_with_quote(texto):
+            return
+        kind = _classify_line(texto)
+        if not kind or kind[0] not in {'par', 'parunico', 'inc', 'ali'}:
+            return
+        corpo, _ = extract_annotations_from_text(kind[1].get('rest', ''))
+        if sum(c.isalpha() for c in corpo) < 3 or _SEGUNDO_DISPOSITIVO.search(texto):
+            return
+        self.edicoes.extend((a, b, '') for a, b, _ in p.fechamentos)
+        self.edicoes.append((fim, fim, ''.join(tag for _, _, tag in p.fechamentos)))
+
+    def handle_data(self, data: str) -> None:
+        if self.paragrafo is not None:
+            self.paragrafo.texto.append(data)
+            if not self.paragrafo.fechamentos:
+                self.paragrafo.antes.append(data)
+
+    def handle_entityref(self, name: str) -> None:
+        self.handle_data('&' + name + ';')
+
+    def handle_charref(self, name: str) -> None:
+        self.handle_data('&#' + name + ';')
+
+    def handle_starttag(self, tag: str, attrs) -> None:
+        if tag == 'br':
+            self.handle_data(' ')
+        if tag in _VAZIAS_HTML and tag != 'hr':
+            return
+        bloqueio = tag in {'s', 'strike', 'del', 'q', 'blockquote'} or any(
+            k == 'style' and 'line-through' in (v or '').lower() for k, v in attrs)
+        if tag not in _TAGS_EM_LINHA:
+            self._encerrar()
+            if tag == 'p':
+                self.paragrafo = _ParagrafoLexico(
+                    bloqueado=bloqueio or any(b for _, b in self.abertas))
+            elif tag not in _VAZIAS_HTML:
+                self.abertas.append((tag, bloqueio))
+            return
+        if self.paragrafo is not None:
+            if tag == 'q':
+                self.paragrafo.bloqueado = True
+            self.paragrafo.internas.append((tag, bloqueio))
+        else:
+            self.abertas.append((tag, bloqueio))
+
+    def handle_startendtag(self, tag: str, attrs) -> None:
+        if tag in _VAZIAS_HTML:
+            self.handle_starttag(tag, attrs)
+        else:
+            self.handle_starttag(tag, attrs)
+            self.handle_endtag(tag)
+
+    def handle_endtag(self, tag: str) -> None:
+        inicio = self._posicao()
+        fim = self.source.index('>', inicio) + 1
+        if tag == 'p':
+            self._encerrar(fim)
+            return
+        if tag not in _TAGS_EM_LINHA:
+            self._encerrar()
+        p = self.paragrafo
+        if p is not None:
+            for indice in range(len(p.internas) - 1, -1, -1):
+                if p.internas[indice][0] == tag:
+                    p.internas.pop(indice)
+                    return
+        for indice in range(len(self.abertas) - 1, -1, -1):
+            if self.abertas[indice][0] == tag:
+                _, bloqueio = self.abertas.pop(indice)
+                if p is not None:
+                    if tag in _FORMATACAO_ADIAVEL and not bloqueio:
+                        p.fechamentos.append((inicio, fim, self.source[inicio:fim]))
+                    else:
+                        p.bloqueado = True
+                return
+
+
+def _adiar_fechamentos_formatacao(source: str) -> str:
+    try:
+        leitor = _AdiamentoFormatacao(source)
+        leitor.feed(source)
+        leitor.close()
+    except (ValueError, AssertionError, RecursionError):
+        return source  # falha léxica nunca autoriza reparo parcial
+    partes: list[str] = []
+    inicio = 0
+    for a, b, substituto in sorted(leitor.edicoes):
+        partes.extend((source[inicio:a], substituto))
+        inicio = b
+    partes.append(source[inicio:])
+    return ''.join(partes)
+
+
+def _fronteiras_em_linha(root, blocks: list, merged: dict[int, str], fronteiras: set[int]) -> list:
+    """Insere somente sentinelas, na ordem da árvore, fora dos blocos já lidos."""
+    admitidos = set(blocks)
+    consumidos = {_fonte_irma_seguinte(b) for b in blocks if id(b) in merged}
+    resultado: list = []
+    corrida: list[str] = []
+
+    def descarregar() -> None:
+        texto = _normalize_ws(''.join(corrida))
+        corrida.clear()
+        kind = _classify_line(texto)
+        rotulo = kind and kind[0] in {'par', 'parunico', 'inc', 'ali', 'art'}
+        if rotulo and kind[0] == 'art':
+            rotulo = bool(_ARTIGO_MAIUSCULO.match(texto))
+        if rotulo or _SEGUNDO_DISPOSITIVO.search(texto):
+            marca = etree.Element('span')
+            marca.text = texto
+            resultado.append(marca)  # conserva o proxy para id estável
+            fronteiras.add(id(marca))
+
+    def visitar(el, mudo: bool = False) -> None:
+        if el in admitidos:
+            descarregar()
+            resultado.append(el)
+            for filho in el.iterdescendants():
+                if filho in admitidos:
+                    resultado.append(filho)
+            return
+        if not isinstance(el.tag, str) or el.tag in {'script', 'style', 'head', 'title'}:
+            return
+        em_linha = el.tag in _TAGS_EM_LINHA
+        if not em_linha:
+            descarregar()
+        mudo = mudo or el in consumidos
+        if el.tag == 'br' and not mudo:
+            corrida.append(' ')
+        if el.text and not mudo:
+            corrida.append(el.text)
+        for filho in el:
+            visitar(filho, mudo)
+            if filho.tag == 'p':
+                mudo = False
+            if filho.tail and not mudo:
+                corrida.append(filho.tail)
+        if not em_linha:
+            descarregar()
+
+    visitar(root)
+    descarregar()
+    return resultado
+
+
 def parse_html_devices(
     html_text: str,
     *,
@@ -1534,6 +1718,8 @@ def parse_html_devices(
     # 0096: leitura idêntica em qualquer libxml2 (referências de 128 a 159 e fechamentos de body/html soltos).
     html_text = normalizar_para_lxml(html_text)
     html_text = _normalizar_namespace_inerte(html_text)
+    if restricoes_planalto:
+        html_text = _adiar_fechamentos_formatacao(html_text)
     parser = etree.HTMLParser(huge_tree=False, no_network=True, recover=True)
     root = lhtml.fromstring(html_text, parser=parser)
     depth = _max_element_depth(root)
@@ -1553,6 +1739,8 @@ def parse_html_devices(
     # Planalto às vezes quebra <p> com </font> órfão: "Art 9º" fica em
     # //body/font fora de qualquer <p>. Inclui esses blocos na ordem do documento.
     blocks, merged_by_id, fronteira_ids = _iter_device_blocks(root, base_url)
+    if restricoes_planalto:
+        blocks = _fronteiras_em_linha(root, blocks, merged_by_id, fronteira_ids)
     ctx = _Ctx()
     ctx.issues.extend(early_issues)
     ctx.planalto = restricoes_planalto
@@ -1582,7 +1770,7 @@ def parse_html_devices(
                     "DISPOSITIVO_FORA_DA_ARVORE",
                     ctx.art_path,
                     trecho,
-                    blocking_scope="provision" if ctx.art_path else None,
+                    blocking_scope="provision" if ctx.planalto or ctx.art_path else None,
                 )
             )
             continue  # o contexto segue; o artigo corrente fica ambíguo (leitura e negativa bloqueadas)
