@@ -1053,6 +1053,7 @@ class Verifica:
         if demovida:  # o modelo canônico anterior permanece
             canonica = self._rebuild_from_db(work_key, _exact=True)
             rw = canonica if isinstance(canonica, ResolvedWork) else rw
+        rw.caminhos_conhecidos = frozenset(repo.avaliar_monotonia(self.conn, rw.work_id)[2])  # 0034 e 0172
         self._resolver.add(rw)
         if source_id == "planalto":
             corte = self._acervo_ate_planalto()

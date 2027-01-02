@@ -364,6 +364,10 @@ def pode_negar(rw: ResolvedWork | None, path: str) -> str | None:
         return "DOCUMENTO_SEM_ESTRUTURA"
     if path in rw.caminhos_conhecidos or path.removesuffix(".caput") in rw.caminhos_conhecidos:
         return "ESTRUTURA_DIVERGENTE_ENTRE_CAPTURAS"  # outra captura canônica tinha o dispositivo (0034)
+    partes, presentes = path.split("."), {p.path for p in doc.provisions}
+    if any((pai := ".".join(partes[:n])) in rw.caminhos_conhecidos and pai not in presentes
+           for n in range(1, len(partes))):
+        return "ESTRUTURA_DIVERGENTE_ENTRE_CAPTURAS"  # a página omite o pai: nada prova sobre o filho (0172)
     return None
 
 

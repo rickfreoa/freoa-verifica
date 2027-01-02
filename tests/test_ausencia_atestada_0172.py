@@ -8,6 +8,7 @@ from freoa_verifica import indice_federal
 from freoa_verifica.aliases import WorkKey
 from freoa_verifica.parsers.planalto import parse_planalto
 from freoa_verifica.service import Verifica
+from freoa_verifica.verify import pode_negar
 from freoa_verifica.store import repo
 from tests.test_carga import ambiente, carga, executar, resposta0098  # noqa: F401
 from tests.test_renovacao_nucleo import renovar
@@ -195,3 +196,116 @@ def test_renovar_nucleo(carga, ambiente, monkeypatch, pars, renova):
     assert bool(r["renovadas"]) is renova
     marcas = {i.capture_id for i in carga._itens(ambiente.conn)}
     assert (antigo.capture_id not in marcas) is renova
+
+
+# --- itens 8 e 9 da 0172: processo ativo e descendentes ---
+
+OMITIDOS = ("§ 18", "§ 18, I", "§ 18, I, a")
+NEGATIVAS = ('"not_found"', '"inexistente"', "DISPOSITIVO_INEXISTENTE")
+LEI = WorkKey("federal", "lei", "9999", 2000)
+URL_LEI = "https://www.planalto.gov.br/ccivil_03/leis/l9999.htm"
+
+
+def _cita(trecho):
+    return f"art. 195, {trecho}, da Constituição Federal"
+
+
+@pytest.fixture(params=[(a, r) for a in (True, False) for r in (True, False)],
+                ids=lambda p: f"anterior={p[0]}-reaberto={p[1]}")
+def omitido(request, tmp_path):
+    """Serviço servindo a CF sem o § 18, nas quatro combinações."""
+    com_anterior, reabrir = request.param
+    s = Verifica(tmp_path)
+    if com_anterior:
+        _idx(s)
+    _idx(s, T1, pars=(17, 19))
+    if reabrir:
+        s.close()
+        s = Verifica(tmp_path)
+    yield s
+    s.close()
+
+
+@pytest.mark.parametrize("trecho", OMITIDOS)
+def test_omitido_e_descendentes_sao_unknown(omitido, trecho):
+    assert _identidade(omitido, _cita(trecho), "x") == DIVERGENTE
+
+
+OPERACOES = {
+    "verificar_citacao": lambda s, c: s.verificar_citacao(c, "Paragrafo 18."),
+    "verificar_texto": lambda s, c: s.verificar_texto(f"Conforme o {c}, vale."),
+    "obter_dispositivo": lambda s, c: s.obter_dispositivo(c),
+    "resolver_citacao": lambda s, c: s.resolver_citacao(c),
+    "historico_dispositivo": lambda s, c: s.historico_dispositivo(c),
+}
+
+
+@pytest.mark.parametrize("trecho", OMITIDOS)
+@pytest.mark.parametrize("op", OPERACOES)
+def test_nenhuma_operacao_nega_o_omitido(omitido, op, trecho):
+    saida = json.dumps(OPERACOES[op](omitido, _cita(trecho)), ensure_ascii=False, default=str)
+    assert [n for n in NEGATIVAS if n in saida] == []
+
+
+@pytest.mark.parametrize("reabrir", [True, False])
+@pytest.mark.parametrize("trecho", ["§ 40", "§ 17, I"])
+def test_negativa_legitima_permanece(tmp_path, reabrir, trecho):
+    with Verifica(tmp_path) as s:
+        _idx(s)
+        _idx(s, T1, pars=(17, 19))
+        if not reabrir:
+            assert _identidade(s, _cita(trecho), "x") == ("not_found", "DISPOSITIVO_INEXISTENTE")
+    if reabrir:
+        with Verifica(tmp_path) as s:
+            assert _identidade(s, _cita(trecho), "x") == ("not_found", "DISPOSITIVO_INEXISTENTE")
+
+
+@pytest.mark.parametrize("key,url,antes,depois", [
+    (CF, URL, _cf(), _cf(pars=(17, 19))),
+    (CF, URL, _cf(), _cf(pars=(19,))),  # rebaixada
+    (LEI, URL_LEI, _lei(True), _lei(True).replace(b"Um.", b"Dois.")),
+    (LEI, URL_LEI, _lei(True), _lei(False)),  # rebaixada
+], ids=["cf", "cf-rebaixada", "lei", "lei-rebaixada"])
+def test_caminhos_conhecidos_iguais_no_ativo_e_no_reaberto(tmp_path, key, url, antes, depois):
+    with Verifica(tmp_path) as s:
+        _idx(s, key=key, url=url, body=antes)
+        ativa = _idx(s, T1, key=key, url=url, body=depois)
+        assert ativa.caminhos_conhecidos
+        assert ativa.caminhos_conhecidos == s._rebuild_from_db(key, _exact=True).caminhos_conhecidos
+
+
+def test_renovacao_no_mesmo_servico_ja_consultado(carga, ambiente, monkeypatch):
+    monkeypatch.setenv("FV_OFFLINE", "0")
+    _nucleo(ambiente, ("None", "ADCT"))
+    antigo = _idx(ambiente, T1)
+    for item in carga._itens(ambiente.conn):
+        carga._marcar(ambiente.conn, item, antigo.capture_id)
+    assert _identidade(ambiente)[0] == "verified"
+    monkeypatch.setattr(carga, "_capturar", lambda svc, item: _idx(svc, T2, pars=(17, 19)))
+    assert renovar(carga, ambiente)["renovadas"]
+    ativo = [_identidade(ambiente, _cita(t), "x") for t in OMITIDOS]
+    with Verifica(ambiente.home) as s:
+        assert ativo == [_identidade(s, _cita(t), "x") for t in OMITIDOS] == [DIVERGENTE] * 3
+
+
+def test_restituicao_no_processo_ativo(tmp_path):
+    with Verifica(tmp_path) as s:
+        _idx(s)
+        _idx(s, T1, pars=(17, 19))
+        _idx(s, T2, marca=" de novo")
+        assert _identidade(s)[0] == "verified"
+        assert _identidade(s, _cita("§ 18, I"), "x") == ("not_found", "DISPOSITIVO_INEXISTENTE")
+
+
+def test_texto_do_omitido_nunca_e_confirmado(omitido):
+    r = omitido.verificar_citacao(CITA, "Paragrafo 18.")
+    assert "verified" not in (r["identity"]["status"], r["text"]["status"])
+
+
+@pytest.mark.parametrize("pars,esperado", [((17, 19), "ESTRUTURA_DIVERGENTE_ENTRE_CAPTURAS"), ((17, 18, 19), None)])
+def test_pode_negar_guarda_por_ancestral_em_qualquer_obra(tmp_path, pars, esperado):
+    body = _lei(18 in pars)
+    with Verifica(tmp_path) as s:
+        rw = _idx(s, key=LEI, url=URL_LEI, body=body)
+        rw.caminhos_conhecidos = frozenset({"art195", "art195.par18"})
+        assert pode_negar(rw, "art195.par18.inc1.ali_a") == esperado

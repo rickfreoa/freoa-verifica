@@ -15,3 +15,5 @@ A página-base da Constituição no Planalto (sha256 `c206bbc32889646a9f8c780254
 5. Nada se desmarca: captura já rebaixada continua rebaixada.
 6. A lista não atesta vigência, revogação nem texto. Entrada nova exige decisão própria.
 7. Se a fonte restituir o § 18, a captura é promovida normalmente e o dispositivo volta a ser lido.
+8. A obra que a indexação põe no resolver leva os mesmos caminhos conhecidos da obra reconstruída do banco (`avaliar_monotonia`). O processo que indexou e o home reaberto respondem igual.
+9. Se um ancestral do caminho pedido é conhecido e falta no documento servido, a resposta é `ESTRUTURA_DIVERGENTE_ENTRE_CAPTURAS`, nunca inexistência: a página que omite o pai nada prova sobre o filho. Completa a rede de segurança da 0034 e vale para toda obra.
